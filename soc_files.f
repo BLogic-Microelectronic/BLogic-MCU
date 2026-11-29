@@ -22,6 +22,7 @@
 +define+JTAG_DEBUG
 +define+FC1_FIX
 +define+I2C_SDA_SYNC
++define+RST_SYNC
 +incdir+rtl/debug/vendor/common_cells_v1.38.0/include
 rtl/debug/vendor/common_cells_v1.38.0/cdc_reset_ctrlr_pkg.sv
 rtl/debug/vendor/common_cells_v1.38.0/cdc_4phase.sv

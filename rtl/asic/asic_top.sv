@@ -59,6 +59,10 @@ module asic_top (
     // flobun asenkron reset pinine gidiyordu ve senkronizasyon cip disina
     // birakilmisti. SDC'deki 'set_false_path -from rst_ni' artik yalniz bu
     // iki flobun asenkron pinlerini kapsar; rst_sync_n agi zamanlanir.
+    // RST_SYNC teslim yapilandirmasinda ACIK (asic/filelist.f, config.yaml);
+    // ifdef yalniz izolasyon kaniti (make jtag-equiv): tanim yokken mantik
+    // eski teslim RTL'i ile birebir (rst_ni dogrudan soc_top'a).
+`ifdef RST_SYNC
     logic rst_meta_n, rst_sync_n;
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if (!rst_ni) begin
@@ -69,6 +73,7 @@ module asic_top (
             rst_sync_n <= rst_meta_n;
         end
     end
+`endif
 
     soc_top #(
         .BOOT_ADDR        (32'h0000_0000),
@@ -77,7 +82,11 @@ module asic_top (
         .CLK_FREQ_HZ      (50_000_000)
     ) i_soc (
         .clk_i        (clk_i),
+`ifdef RST_SYNC
         .rst_ni       (rst_sync_n),
+`else
+        .rst_ni       (rst_ni),
+`endif
         .uart_rxd_i   (uart_rxd_i),
         .uart_txd_o   (uart_txd_o),
         .uart1_rxd_i  (uart1_rxd_i),

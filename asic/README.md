@@ -1108,7 +1108,10 @@ is named as such):
     pins and release synchronization was left to the chip top level. `asic_top`
     now has the same 2-FF release synchronizer as `rtl/fpga_top.sv`
     (`rst_sync_n`; assert stays asynchronous, release is two `clk` cycles
-    late). The GDS and the timing numbers in this README predate that change;
+    late), behind the `RST_SYNC` define, which is on in the delivered
+    configuration (`asic/filelist.f`, `config.yaml`, `soc_files.f`) like
+    `FC1_FIX` and `I2C_SDA_SYNC`; with the defines off `asic_top` is still
+    identical to the signed run (`make jtag-equiv`). The GDS and the timing numbers in this README predate that change;
     the next LibreLane run re-measures the reset network from `rst_sync_n`
     (9.6). `make asic-top-sim` runs `asic_top` with the synchronizer.
 

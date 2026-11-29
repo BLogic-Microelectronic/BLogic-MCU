@@ -32,12 +32,14 @@
 # JTAG_DEBUG      : JTAG TAP + riscv-dbg Debug Module (sartname "JTAG (Opsiyonel)")
 # FC1_FIX         : ai_accelerator FC-1 erratasinin duzeltmesi
 # I2C_SDA_SYNC    : i2c_sda_i girisine 2FF senkronizator
+# RST_SYNC        : asic_top rst_ni reset kalkis senkronizoru (2FF)
 +define+SYNTHESIS
 +define+ASIC_SRAM_MACRO
 +define+BOOTROM_CONTENT
 +define+JTAG_DEBUG
 +define+FC1_FIX
 +define+I2C_SDA_SYNC
++define+RST_SYNC
 
 # --- RTL kaynaklari (derleme sirasina gore) ---
 ../rtl/debug/vendor/common_cells_v1.38.0/cdc_reset_ctrlr_pkg.sv
