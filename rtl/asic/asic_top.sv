@@ -11,8 +11,9 @@
 // - clk_i / rst_ni dogrudan pad'lerden gelir (saat uretimi pad-ring/harici)
 // - QSPI SCLK duz cikis (registered, ic saat degil)
 // - I2C open-drain surusu pad hucresinde yapilir (i2c_sda_oe_o -> OD pad)
-// - SRAM'ler axi_sram_wrapper icindeki davranissal dizilerdir; PnR'da
-//   makro degisimi o sinirdan yapilir, bu katman degismez.
+// - SRAM'ler ASIC_SRAM_MACRO tanimiyla (asic/filelist.f) axi_sram_wrapper
+//   icinde sky130 SRAM makro bankalarina (sram_macro_bank.sv) baglanir;
+//   bu katman degismez.
 `timescale 1ns / 1ps
 
 module asic_top (

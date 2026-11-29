@@ -86,6 +86,16 @@ module uart_stream_tb;
     logic irq_seen = 1'b0;
     always @(posedge clk) if (irq) irq_seen <= 1'b1;
 
+    // F senaryosu: verici cercevesinin start kenari ile TX_DONE arasi (cevrim)
+    longint unsigned tx_start_cyc = 0, tx_done_cyc = 0;
+    logic txd_q = 1'b1, txdone_q = 1'b0;
+    always @(posedge clk) begin
+        txd_q    <= txd;
+        txdone_q <= i_dut.cfg_tx_done;
+        if (txd_q && !txd)                     tx_start_cyc <= cyc;
+        if (!txdone_q && i_dut.cfg_tx_done)    tx_done_cyc  <= cyc;
+    end
+
     uart_stream_axil i_dut (
         .clk_i           (clk),
         .rst_ni          (rst_n),
@@ -288,8 +298,17 @@ module uart_stream_tb;
 
         blog.require(cyc, !sta[0], "[A] STRM_STAT.BUSY is 0 after DONE");
         blog.require(cyc, sta[31:16] == 16'd16, "[A] receive count in STRM_STAT is 16", $sformatf("%0d", sta[31:16]));
-        blog.require(cyc, irq_seen, "[A] interrupt pulse seen at the end of the transfer");
+        blog.require(cyc, irq_seen, "[A] interrupt seen at the end of the transfer");
         blog.require(cyc, !strm_active, "[A] stream_active_o is 0 after DONE");
+        // Kesme seviyeli ve yapiskan: tek cevrimlik pulse maskeliyken kayboluyordu
+        repeat (20) @(posedge clk);
+        blog.require(cyc, irq, "[A] interrupt stays pending until software clears it");
+        blog.require(cyc, sta[2], "[A] STRM_STAT[2] shows the pending interrupt", $sformatf("STRM_STAT = 0x%08x", sta));
+        axi_write(A_SCTL, 32'h4);                    // CLR_IRQ
+        repeat (2) @(posedge clk);
+        blog.require(cyc, !irq, "[A] STRM_CTRL[2] = 1 clears the pending interrupt");
+        axi_read(A_SSTA, sta);
+        blog.require(cyc, !sta[2], "[A] STRM_STAT[2] is 0 after the clear", $sformatf("STRM_STAT = 0x%08x", sta));
 
         base_idx = 0;
         for (int w = 0; w < 4; w++)
@@ -331,6 +350,8 @@ module uart_stream_tb;
         // D) ABORT + yeniden START
         $display("[D] ABORT in the middle of a transfer, then a new START");
         blog.note(cyc, "scenario D: ABORT after 3 of 8 bytes, then a new transfer on the same channel");
+        axi_write(A_SCTL, 32'h4);                    // B/C'den kalan bekleyen kesmeyi temizle
+        repeat (4) @(posedge clk);
         irq_seen = 1'b0;
         axi_write(A_SADR, MEM_BASE + 32'hC0);
         axi_write(A_SLEN, 32'd8);
@@ -388,9 +409,38 @@ module uart_stream_tb;
         blog.check(cyc, "[E] CFG.TX_DONE is set after a byte is sent", 1'b1);
         $display("[E] PASS: normal UART receive and transmit paths work");
 
+        // F) UART_1 stop biti secimi (eskiden STP yalniz saklaniyordu, verici
+        // her zaman 1 stop biti uretiyordu). Start kenarindan TX_DONE'a kadar
+        // gecen sure STP = 01'de yarim, 1X'te bir tam bit uzamali.
+        $display("[F] UART_1 stop bits: 1, 1.5 and 2");
+        blog.note(cyc, "scenario F: STP selects 1, 1.5 or 2 stop bits on the UART_1 transmitter");
+        begin
+            longint unsigned len [0:3];
+            int unsigned bitc;
+            bitc = (CPB / 8) * 8;                        // cekirdek CPB[18:3] kullanir
+            for (int k = 0; k < 4; k++) begin
+                axi_write(A_STP, k);
+                axi_write(A_CFG, 32'h0);                 // TX_DONE temizle
+                axi_write(A_TDR, 32'hFF);                // 0xFF: cercevedeki tek dusen kenar start biti
+                do axi_read(A_CFG, r); while (!r[2]);
+                len[k] = tx_done_cyc - tx_start_cyc;
+                $display("[F] STP=%0d: start to TX_DONE = %0d cycles", k, len[k]);
+            end
+            blog.require(cyc, len[0] >= 10 * bitc - 8 && len[0] <= 10 * bitc + 8,
+                         "[F] STP = 00 gives 1 stop bit", $sformatf("%0d cycles", len[0]));
+            blog.require(cyc, len[1] >= len[0] + bitc/2 - 4 && len[1] <= len[0] + bitc/2 + 4,
+                         "[F] STP = 01 adds half a bit", $sformatf("%0d vs %0d cycles", len[1], len[0]));
+            blog.require(cyc, len[2] >= len[0] + bitc - 4 && len[2] <= len[0] + bitc + 4,
+                         "[F] STP = 10 adds one bit", $sformatf("%0d vs %0d cycles", len[2], len[0]));
+            blog.require(cyc, len[3] >= len[2] - 4 && len[3] <= len[2] + 4,
+                         "[F] STP = 11 decodes as 2 stop bits", $sformatf("%0d vs %0d cycles", len[3], len[2]));
+            axi_write(A_STP, 32'h0);
+        end
+        $display("[F] PASS: STP selects 1, 1.5 and 2 stop bits on UART_1");
+
         blog.close();
         $display("");
-        $display("*** TEST SUCCESS *** UART stream DMA: all 5 scenarios (A to E) passed");
+        $display("*** TEST SUCCESS *** UART stream DMA: all 6 scenarios (A to F) passed");
         $finish;
     end
 

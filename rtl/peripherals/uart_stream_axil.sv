@@ -120,6 +120,7 @@ module uart_stream_axil #(
     logic        wr_tdr_hit;
     logic        strm_start;  // STRM_CTRL[0] pulse
     logic        strm_abort;  // STRM_CTRL[1] pulse
+    logic        strm_irq_clr; // STRM_CTRL[2] pulse: kesme bekleyenini temizle
 
     // DMA durum
     logic        dma_busy;
@@ -150,11 +151,13 @@ module uart_stream_axil #(
             wr_tdr_hit    <= 1'b0;
             strm_start    <= 1'b0;
             strm_abort    <= 1'b0;
+            strm_irq_clr  <= 1'b0;
         end else begin
             wr_cfg_hit <= 1'b0;
             wr_tdr_hit <= 1'b0;
             strm_start <= 1'b0;
             strm_abort <= 1'b0;
+            strm_irq_clr <= 1'b0;
 
             if (s_axi_awvalid && s_axi_wvalid && aw_en) begin
                 s_axi_awready <= 1'b1;
@@ -176,6 +179,7 @@ module uart_stream_axil #(
                     ADDR_SCTL: begin
                         strm_start <= s_axi_wdata[0];
                         strm_abort <= s_axi_wdata[1];
+                        strm_irq_clr <= s_axi_wdata[2];
                     end
                     // ADDR_SADR DMA bloğunda yazılır
                     default: ;
@@ -219,7 +223,7 @@ module uart_stream_axil #(
                     ADDR_CFG:  s_axi_rdata <= {29'd0, cfg_tx_done, cfg_rx_done, cfg_tx_en};
                     ADDR_SADR: s_axi_rdata <= strm_base;
                     ADDR_SLEN: s_axi_rdata <= strm_len;
-                    ADDR_SSTA: s_axi_rdata <= {strm_rxcnt[15:0], 14'd0, dma_done, dma_busy};
+                    ADDR_SSTA: s_axi_rdata <= {strm_rxcnt[15:0], 13'd0, irq_o, dma_done, dma_busy};
                     default:   s_axi_rdata <= 32'd0;
                 endcase
             end else if (s_axi_rvalid && s_axi_rready) begin
@@ -230,7 +234,63 @@ module uart_stream_axil #(
 
     // TX/RX bayrak kontrolü. DMA aktifken RX baytları packer'a gider, RDR güncellenmez.
     logic tx_start;
-    assign tx_start = wr_tdr_hit;
+
+    // Stop-bit uzatma (UART_0 ile ayni mantik, uart_axil.sv): 00=1, 01=+0.5 bit,
+    // 1X=+1 bit. Eskiden STP yalnizca saklaniyor ve geri okunuyordu; verici
+    // her zaman 1 stop biti uretiyordu. Cekirdek busy dusunce sayac yuklenir,
+    // hat '1' kalir, sure bitince TX_DONE kurulur; uzatma sirasinda gelen TDR
+    // yazmasi bekletilir ve uzatma bitince gonderilir.
+    logic [15:0] stp_presc;
+    logic [19:0] stp_ext_cnt;
+    logic        stp_extending;
+    logic        stp_ext_load;
+    logic        stp_hold;
+    logic        tx_pending;
+    logic        tx_pending_fire;
+    logic        tx_done_set;
+
+    assign stp_presc    = uart_cpb[18:3];
+    assign stp_ext_load = prev_tx_busy && !tx_busy && (uart_stp != 2'b00);
+    assign stp_hold     = stp_extending || stp_ext_load;
+
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+        if (!rst_ni) begin
+            stp_ext_cnt     <= 20'd0;
+            stp_extending   <= 1'b0;
+            tx_pending      <= 1'b0;
+            tx_pending_fire <= 1'b0;
+            tx_done_set     <= 1'b0;
+        end else begin
+            tx_done_set     <= 1'b0;
+            tx_pending_fire <= 1'b0;
+            if (wr_tdr_hit && stp_hold)
+                tx_pending <= 1'b1;
+            if (stp_ext_load) begin
+                stp_extending <= 1'b1;
+                if (uart_stp[1])
+                    stp_ext_cnt <= {1'b0, stp_presc, 3'b000};   // +1 bit
+                else
+                    stp_ext_cnt <= {2'b00, stp_presc, 2'b00};   // +0.5 bit
+            end else if (stp_extending) begin
+                if (stp_ext_cnt > 20'd1) begin
+                    stp_ext_cnt <= stp_ext_cnt - 20'd1;
+                end else begin
+                    stp_extending <= 1'b0;
+                    stp_ext_cnt   <= 20'd0;
+                    tx_done_set   <= 1'b1;
+                    if (tx_pending) begin
+                        tx_pending      <= 1'b0;
+                        tx_pending_fire <= 1'b1;
+                    end
+                end
+            end else if (prev_tx_busy && !tx_busy) begin
+                tx_done_set <= 1'b1;   // 1 stop biti, hemen done
+            end
+        end
+    end
+
+    // yeni cerceve ancak stop suresi dolunca baslar
+    assign tx_start = (wr_tdr_hit && !stp_hold) || tx_pending_fire;
 
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if (!rst_ni) begin
@@ -242,8 +302,8 @@ module uart_stream_axil #(
         end else begin
             prev_tx_busy <= tx_busy;
 
-            // TX bitti (busy düşünce)
-            if (prev_tx_busy && !tx_busy) begin
+            // TX bitti (stop suresi dahil)
+            if (tx_done_set) begin
                 cfg_tx_done <= 1'b1;
                 // UART_CFG[0] auto-clear: gonderim bitince HW '0'a ceker (sartname EK-2, v1.3)
                 cfg_tx_en   <= 1'b0;
@@ -314,7 +374,12 @@ module uart_stream_axil #(
             wr_strb    <= 4'd0;
             mst        <= M_IDLE;
         end else begin
-            irq_o <= 1'b0;  // tek cycle pulse
+            // Kesme seviyeli ve yapiskan: CV32E40P irq_i seviye duyarli oldugu
+            // icin eski tek cevrimlik pulse, kesme o an maskeliyse (mstatus.MIE
+            // veya mie[18] = 0) tamamen kayboluyordu. Bekleyen kesme
+            // STRM_CTRL[2] = 1 yazilarak ya da yeni START ile temizlenir;
+            // STRM_STAT[2] durumunu gosterir.
+            if (strm_irq_clr) irq_o <= 1'b0;
 
             // CSR yan etkileri
             if (wr_sadr && !dma_busy)
@@ -322,6 +387,7 @@ module uart_stream_axil #(
 
             // START: DMA'yı kur
             if (strm_start && !dma_busy && (strm_len != 32'd0)) begin
+                irq_o      <= 1'b0;
                 dma_busy   <= 1'b1;
                 dma_done   <= 1'b0;
                 strm_addr  <= strm_base;
@@ -379,7 +445,7 @@ module uart_stream_axil #(
                 strb_buf  <= 4'd0;
                 if (!abort_req) begin
                     dma_done <= 1'b1;
-                    irq_o    <= 1'b1;   // abort'ta kesme yok
+                    irq_o    <= 1'b1;   // abort'ta kesme yok; STRM_CTRL[2] ile temizlenir
                 end
             end
         end

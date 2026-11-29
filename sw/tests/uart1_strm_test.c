@@ -8,9 +8,10 @@
 // ============================================
 // Ostim BLogic Mikroelektronik
 // uart1_strm_test.c  -  UART_1 stream DMA testi
-// RX (TB loopback) -> word packer -> AXI master -> AI SRAM + irq18 pulse
-// irq18 tek-cevrim pulse oldugundan ISR yerine SSTA polling kullanilir;
-// pulse'in kendisi irq covergroup'unun strm binini kapatir.
+// RX (TB loopback) -> word packer -> AXI master -> AI SRAM + irq18
+// irq18 seviye (sticky) kesmedir: tamamlaninca 1 olur, STRM_CTRL[2] veya
+// yeni START ile temizlenir. Test ISR yerine SSTA polling kullanir;
+// yukselen kenar irq covergroup'unun strm binini kapatir.
 // ============================================
 #include "../drivers/blogic_mcu.h"
 
@@ -80,7 +81,7 @@ int main(void) {
         if ((sta & SSTA_BUSY) != 0U)    { uart_puts(UART0, "[STRM] FAIL: busy stuck\n");   ok = 0U; }
         if (dma_buf[0] != 0xA3A2A1A0U)  { uart_puts(UART0, "[STRM] FAIL: word0 wrong\n"); ok = 0U; }
         if (dma_buf[1] != 0xA7A6A5A4U)  { uart_puts(UART0, "[STRM] FAIL: word1 wrong\n"); ok = 0U; }
-        if (ok != 0U) uart_puts(UART0, "[STRM] DMA 8 bytes -> 2 words correct, irq18 pulse generated\n");
+        if (ok != 0U) uart_puts(UART0, "[STRM] DMA 8 bytes -> 2 words correct, irq18 raised\n");
     }
 
     // ---- Faz C: abort yolu (SCTL[1]) - veri kontrollerinden SONRA ----
