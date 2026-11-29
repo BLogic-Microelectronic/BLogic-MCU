@@ -83,9 +83,8 @@ VERILOG_FILES:
   - dir::../../../rtl/bus/periph_decoder.sv
   - dir::../../../rtl/peripherals/uart_fifo.sv
   - dir::../../../rtl/peripherals/uart_axil.sv
-  - dir::../../../rtl/peripherals/uart.v
-  - dir::../../../rtl/peripherals/uart_rx.v
-  - dir::../../../rtl/peripherals/uart_tx.v
+  - dir::../../../rtl/peripherals/uart_rx_core.sv
+  - dir::../../../rtl/peripherals/uart_tx_core.sv
   - dir::../../../rtl/peripherals/gpio_axil.sv
   - dir::../../../rtl/peripherals/timer_axil.sv
   - dir::../../../rtl/peripherals/i2c_master_axil.sv

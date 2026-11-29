@@ -18,9 +18,8 @@ module uart_stp_tb;
     localparam logic [4:0] ADDR_CFG = 5'h10;
 
     localparam int unsigned CPB      = 434;        // 115200 @ 50 MHz
-    localparam int unsigned PRESC    = CPB / 8;    // 54
-    localparam int unsigned BIT_CLK  = PRESC * 8;  // 432 clk / bit
-    localparam int unsigned HALF_CLK = PRESC * 4;  // 216 clk
+    localparam int unsigned BIT_CLK  = CPB;        // 434 clk / bit (bit = tam CPB cevrimi)
+    localparam int unsigned HALF_CLK = CPB / 2;    // 217 clk
     localparam int unsigned TOL      = 16;         // poll hizalama payi
 
     function automatic string reg_name(input logic [4:0] a);

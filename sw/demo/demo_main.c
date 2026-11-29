@@ -74,9 +74,9 @@
 #define CPB_9600            5208U
 #define CPB_230400          217U
 /* Stream UART1 hizi: sw2 asagi = 115200, sw2 yukari = 230400 (ICD ile ayni
-   olmali). UART bolucusu 8'in katlarina yuvarlar (prescale = CPB[18:3]):
-   434->432 (+0.5 %), 217->216 (+0.5 %); 1 Mbps icin 50->48 (+4.2 %) riskli,
-   o yuzden 230400 secildi. Sim -DDEMO_STREAM_CPB=48 ile sabitlenir. */
+   olmali). Kasim 2026'dan beri bit suresi tam CPB cevrimi (434, 217 ve 50
+   hatasiz); bu secim eski bolucu (8'in katlari, 1 Mbps'te +4.2 %) ve tek
+   baytlik RDR zamaninda yapildi. Sim -DDEMO_STREAM_CPB=48 ile sabitlenir. */
 #define SW_STREAM_FAST      (1U << 2)
 
 /* GPIO cikis haritasi (rtl/fpga_top.sv):

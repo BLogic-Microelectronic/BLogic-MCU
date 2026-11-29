@@ -141,7 +141,7 @@ echo "    (counted per line; for partly covered branches on one line see the ann
 for F in ai_accelerator.sv ai_sram_arbiter.sv soc_top.sv soc_axi_interconnect.sv \
          periph_decoder.sv axi4_to_axilite_bridge.sv obi_to_axi.sv axi_dm_slave.sv \
          uart_fifo.sv uart_axil.sv uart_stream_axil.sv gpio_axil.sv timer_axil.sv qspi_master_axil.sv \
-         i2c_master_axil.sv boot_rom.sv axi_sram_wrapper.sv uart_rx.v uart_tx.v; do
+         i2c_master_axil.sv boot_rom.sv axi_sram_wrapper.sv uart_rx_core.sv uart_tx_core.sv; do
     A="logs/coverage/annotate/$F"
     if [ -f "$A" ]; then
         printf "  %-28s : %s\n" "$F" "$(grep -c '^%' "$A")" | tee -a logs/coverage/summary.txt

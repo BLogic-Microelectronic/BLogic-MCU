@@ -85,19 +85,25 @@ q_def jtag_bridge_sim top axi_dm_slave_tb    workdir . soc 0 \
 
 # make uart-stp: stop bits 1 / 1.5 / 2 on the bare UART block
 q_def uart_stp        top uart_stp_tb        workdir . soc 0 \
-    files {rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx.v rtl/peripherals/uart_rx.v
+    files {rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx_core.sv rtl/peripherals/uart_rx_core.sv
            verif/sva/tb_log_pkg.sv verif/tb/uart_stp_tb.sv verif/sva/uart_func_cov.sv} \
     wave uart_stp
 
+# make uart-hispeed: UART_0 divider, 115200 baud to 6.25 Mbps
+q_def uart_hispeed    top uart_hispeed_tb    workdir . soc 0 \
+    files {rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx_core.sv rtl/peripherals/uart_rx_core.sv
+           verif/sva/tb_log_pkg.sv verif/tb/uart_hispeed_tb.sv verif/sva/uart_func_cov.sv} \
+    wave uart_hispeed
+
 # make uart-fifo: UART_0 TX/RX FIFOs on the bare UART block
 q_def uart_fifo       top uart_fifo_tb       workdir . soc 0 \
-    files {rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx.v rtl/peripherals/uart_rx.v
+    files {rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx_core.sv rtl/peripherals/uart_rx_core.sv
            verif/sva/tb_log_pkg.sv verif/tb/uart_fifo_tb.sv verif/sva/uart_func_cov.sv} \
     wave uart_fifo
 
 # make uart-stream: UART_1 stream DMA block, scenarios A-G
 q_def uart_stream     top uart_stream_tb     workdir . soc 0 \
-    files {rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_stream_axil.sv rtl/peripherals/uart_tx.v rtl/peripherals/uart_rx.v
+    files {rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_stream_axil.sv rtl/peripherals/uart_tx_core.sv rtl/peripherals/uart_rx_core.sv
            verif/sva/tb_log_pkg.sv verif/tb/uart_stream_tb.sv} \
     wave uart_stream
 

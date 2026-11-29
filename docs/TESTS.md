@@ -19,8 +19,8 @@ Checks:
 
 - The testbench writes CPB = 434 (115200 baud at 50 MHz) over AXI-Lite and records the clock cycle of every frame start edge on TXD, masking the data bits inside each frame.
 - For each STP code 00, 01, 10 and 11 it sends two bytes (0x41, 0x42), polling CFG[2] (TX done) and clearing CFG between them; exactly two new start edges must be seen, otherwise the run stops with $fatal.
-- Baseline: the start-to-start interval with STP = 00 must be at least 10 bit periods (10 x 432 clocks).
-- STP = 01 must lengthen the frame by half a bit (216 clocks) and STP = 10 by one full bit (432 clocks), each within 16 clocks.
+- Baseline: the start-to-start interval with STP = 00 must be at least 10 bit periods (10 x 434 clocks; every bit lasts exactly CPB clocks).
+- STP = 01 must lengthen the frame by half a bit (217 clocks) and STP = 10 by one full bit (434 clocks), each within 16 clocks.
 - STP = 11 must give the same interval as STP = 10 within 16 clocks (code 1X decodes as 2 stop bits).
 - Hardware guarantee: with STP = 2 a second TDR write is issued without polling, timed to fall inside the stop-bit extension; the next start edge must come no earlier than 11 bit periods (4-clock tolerance) and no later than 11 bit periods plus 64 clocks.
 - The bound functional coverage module (verif/sva/uart_func_cov.sv) counts clocks-per-bit and stop-bit bins, checks that CFG[0] auto-clears after every TX done, reports any violation with $error and prints a coverage summary at the end of simulation.
@@ -28,7 +28,7 @@ Checks:
 
 Test files: `verif/tb/uart_stp_tb.sv`, `verif/sva/uart_func_cov.sv`
 
-Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx.v`, `rtl/peripherals/uart_rx.v`
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx_core.sv`, `rtl/peripherals/uart_rx_core.sv`
 
 Log: `obj_dir_uart_stp/uart_stp_run.log`
 
@@ -53,9 +53,48 @@ Checks:
 
 Test files: `verif/tb/uart_stream_tb.sv`
 
-Design files: `rtl/peripherals/uart_stream_axil.sv`, `rtl/peripherals/uart_fifo.sv`, `rtl/peripherals/uart_tx.v`, `rtl/peripherals/uart_rx.v`
+Design files: `rtl/peripherals/uart_stream_axil.sv`, `rtl/peripherals/uart_fifo.sv`, `rtl/peripherals/uart_tx_core.sv`, `rtl/peripherals/uart_rx_core.sv`
 
 Log: `obj_dir_uart_stream/uart_stream_run.log`
+
+### uart-hispeed: UART_0 divider and high baud rates
+
+Proves that every UART bit lasts exactly CPB clocks (baud = f_clk / CPB, as in EK-2) from 115,207 baud down to the 8-clock minimum of 6.25 Mbps at 50 MHz, that transmit and receive work at each setting with a 2 % clock difference to the other end, and that the receiver flags framing errors and ignores short glitches.
+
+Run: make uart-hispeed
+
+Checks:
+
+- The testbench is the AXI-Lite master of uart_axil at 50 MHz; it timestamps every TXD edge, decodes TXD frames with an ideal CPB-clock receiver and drives RXD with bit times given in nanoseconds, independent of the DUT clock.
+- For CPB = 434, 217, 108, 54, 50, 33, 25, 17, 13, 10 and 8: in a 0x55 frame the time from the first falling edge to the last rising edge must be exactly 9 x CPB clocks, and the frame must decode as 0x55.
+- At each setting 16 random bytes written to TDR without polling must be decoded in order with valid stop bits.
+- At each setting 16 random bytes are sent back to back with one stop bit three times, with the sender's bit time 2 % short, exact and 2 % long; each time FSTA must show 16 bytes in the RX FIFO with no overrun or framing error, and RDR must return them in order.
+- CPB = 3 must behave exactly like CPB = 8 (9 bits = 72 clocks).
+- At CPB = 25 a frame with a 0 stop bit must set FSTA[7] and store no byte; FCTL[2] must clear FSTA[7]; a low pulse of 0.3 bit must give no byte; a following valid byte 0x3C must be received.
+- Pass: the testbench prints TEST SUCCESS; any failed check stops the run with $fatal, as does the 200 ms watchdog.
+
+Test files: `verif/tb/uart_hispeed_tb.sv`, `verif/sva/uart_func_cov.sv`
+
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx_core.sv`, `rtl/peripherals/uart_rx_core.sv`, `rtl/peripherals/uart_fifo.sv`
+
+Log: `obj_dir_uart_hispeed/uart_hispeed_run.log`
+
+### uart_baud_fast: UART_0 at 2, 2.94 and 6.25 Mbps (SoC)
+
+Proves at SoC level that firmware can switch UART_0 to rates above 1 Mbps and print correctly at each of them.
+
+Run: make uart-baud-fast
+
+Checks:
+
+- The uart_baud_sweep firmware is built with -DSWEEP_CPB0=25 -DSWEEP_CPB1=17 -DSWEEP_CPB2=8; in +SWEEP=25,17,8 mode the simulator looks for "BAUD-OK\n" three times in order, switching its receiver to 25, 17 and 8 clocks per bit after each match; result=PASS only if all three phases are found
+- make uart-baud-fast additionally requires a line starting with result=PASS in logs/sim/uart_baud_fast/result.log
+
+Registers: `UART0.CPB`, `UART0.TDR`, `UART0.CFG`
+
+Test files: `sw/tests/uart_baud_sweep.c`, `verif/tb/sim_main.cpp`
+
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx_core.sv`
 
 ### uart-fifo: UART_0 TX and RX FIFOs
 
@@ -77,7 +116,7 @@ Checks:
 
 Test files: `verif/tb/uart_fifo_tb.sv`, `verif/sva/uart_func_cov.sv`
 
-Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_fifo.sv`, `rtl/peripherals/uart_tx.v`, `rtl/peripherals/uart_rx.v`
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_fifo.sv`, `rtl/peripherals/uart_tx_core.sv`, `rtl/peripherals/uart_rx_core.sv`
 
 Log: `obj_dir_uart_fifo/uart_fifo_run.log`
 
@@ -577,7 +616,7 @@ Checks:
 
 Test files: `verif/uvm/tb_uart_top.sv`, `verif/uvm/axi_lite_if.sv`, `verif/uvm/axi_lite_uvm_pkg.sv`, `verif/uvm/periph_uvm_pkg.sv`, `verif/uvm-lib/src/uvm_pkg.sv`, `Makefile.uvm`
 
-Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/verilog-uart/rtl/uart_tx.v`, `rtl/peripherals/verilog-uart/rtl/uart_rx.v`
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx_core.sv`, `rtl/peripherals/uart_rx_core.sv`
 
 Log: `build/uvm_logs/uart_directed_test.log and uart_random_test.log (in make uvm: build/uvm_logs/<test>_s<seed>.log)`
 
@@ -642,7 +681,7 @@ Checks:
 
 Test files: `Makefile.uvm`, `verif/uvm/`, `verif/uvm-lib/src/`
 
-Design files: `rtl/peripherals/gpio_axil.sv`, `rtl/peripherals/timer_axil.sv`, `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/verilog-uart/rtl/uart_tx.v`, `rtl/peripherals/verilog-uart/rtl/uart_rx.v`, `rtl/peripherals/i2c_master_axil.sv`, `rtl/ai_accelerator/ai_accelerator.sv`
+Design files: `rtl/peripherals/gpio_axil.sv`, `rtl/peripherals/timer_axil.sv`, `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx_core.sv`, `rtl/peripherals/uart_rx_core.sv`, `rtl/peripherals/i2c_master_axil.sv`, `rtl/ai_accelerator/ai_accelerator.sv`
 
 Log: `build/uvm_logs/<test>_s<seed>.log (coverage: build/uvm_logs/coverage/)`
 
@@ -664,7 +703,7 @@ Registers: `UART0.CPB`, `UART0.TDR`, `UART0.CFG`
 
 Test files: `sw/tests/uart_hello.c`, `sw/drivers/blogic_mcu.h`, `sw/common/crt0.S`, `sw/common/link.ld`, `verif/tb/sim_main.cpp`, `scripts/run_regression.sh`
 
-Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx.v`, `rtl/soc_top.sv`, `rtl/bus/soc_axi_interconnect.sv`, `rtl/bus/axi4_to_axilite_bridge.sv`, `rtl/bus/periph_decoder.sv`, `rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv`
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx_core.sv`, `rtl/soc_top.sv`, `rtl/bus/soc_axi_interconnect.sv`, `rtl/bus/axi4_to_axilite_bridge.sv`, `rtl/bus/periph_decoder.sv`, `rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv`
 
 ### uart_loopback: UART_0 single-byte receive (loopback)
 
@@ -682,7 +721,7 @@ Registers: `UART0.CPB`, `UART0.TDR`, `UART0.CFG`, `UART0.RDR`
 
 Test files: `sw/tests/uart_loopback.c`, `sw/drivers/blogic_mcu.h`, `verif/tb/sim_main.cpp`
 
-Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_rx.v`, `rtl/peripherals/uart_tx.v`
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_rx_core.sv`, `rtl/peripherals/uart_tx_core.sv`
 
 ### uart_baud_sweep: UART_0 baud-rate sweep (115200, 1 Mbps, 9600)
 
@@ -700,7 +739,7 @@ Registers: `UART0.CPB`, `UART0.TDR`, `UART0.CFG`
 
 Test files: `sw/tests/uart_baud_sweep.c`, `verif/tb/sim_main.cpp`
 
-Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx.v`
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx_core.sv`
 
 ### minimal_test: Spike lockstep, minimal program
 
@@ -838,7 +877,7 @@ Registers: `UART1.CPB`, `UART1.STP`, `UART1.TDR`, `UART1.CFG`, `UART1.RDR`, `UAR
 
 Test files: `sw/tests/uart1_strm_test.c`, `verif/tb/sim_main.cpp`
 
-Design files: `rtl/peripherals/uart_stream_axil.sv`, `rtl/peripherals/uart_fifo.sv`, `rtl/peripherals/uart_tx.v`, `rtl/peripherals/uart_rx.v`, `rtl/ai_accelerator/ai_sram_arbiter.sv`, `rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv`
+Design files: `rtl/peripherals/uart_stream_axil.sv`, `rtl/peripherals/uart_fifo.sv`, `rtl/peripherals/uart_tx_core.sv`, `rtl/peripherals/uart_rx_core.sv`, `rtl/ai_accelerator/ai_sram_arbiter.sv`, `rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv`
 
 ### ai_sw_reference: Accelerator versus software inference (speed-up)
 
@@ -880,7 +919,7 @@ Registers: `UART0.CPB`, `UART0.TDR`, `UART0.CFG`, `UART0.RDR`, `AI.DATA_ADDR`, `
 
 Test files: `sw/tests/ai_uart_load_test.c`, `sw/ai_model/make_uart_frame.py`, `sw/ai_model/check_ai_sram.py`, `sw/ai_model/run_accuracy_window.py`, `verif/tb/sim_main.cpp`
 
-Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_rx.v`, `rtl/ai_accelerator/ai_accelerator.sv`, `rtl/ai_accelerator/ai_sram_arbiter.sv`
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_rx_core.sv`, `rtl/ai_accelerator/ai_accelerator.sv`, `rtl/ai_accelerator/ai_sram_arbiter.sv`
 
 ### isa_compliance_test: Self-checking RV32IM instruction test
 
@@ -1151,7 +1190,7 @@ Registers: `UART0.CPB`, `UART0.TDR`, `UART0.CFG`
 
 Test files: `sw/tests/uart_add_test.c`
 
-Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx.v`
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx_core.sv`
 
 ### uart_stp_reg_test: UART_0 extended stop bits and register read-back
 
@@ -1170,7 +1209,7 @@ Registers: `UART0.CPB`, `UART0.STP`, `UART0.TDR`, `UART0.CFG`, `UART0.RDR`
 
 Test files: `sw/tests/uart_stp_reg_test.c`
 
-Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx.v`
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_tx_core.sv`
 
 ### demo_main: Competition demo firmware (UART_1 stream harness path)
 
