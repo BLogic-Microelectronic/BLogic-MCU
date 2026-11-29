@@ -120,6 +120,7 @@ VERILOG_DEFINES:
   - JTAG_DEBUG        # JTAG TAP + riscv-dbg Debug Module (sartname "JTAG (Opsiyonel)"); 5 ek pin, jtag_tck saati
   - FC1_FIX           # ai_accelerator FC-1 erratasinin duzeltmesi (README 9.5): co_re FC agirlik bekleme durumunda da surulur
   - I2C_SDA_SYNC      # i2c_sda_i girisine 2FF senkronizator (README 9.9/3)
+  - RST_SYNC          # asic_top rst_ni reset kalkis senkronizoru, 2FF (README 9.9/10)
 
 USE_SLANG: true
 SLANG_ARGUMENTS:

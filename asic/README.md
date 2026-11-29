@@ -38,8 +38,8 @@ QSPI boot, UART/GPIO/Timer/I2C peripherals, and a TFLite Micro Speech
 `asic_top`. Clocks: `clk_i` (system clock, all SoC logic) and `jtag_tck_i`
 (JTAG TAP clock, asynchronous to `clk_i`; the only crossing is riscv-dbg's
 `dmi_cdc` two-phase handshake - 9.6, 9.9/9). Resets: `rst_ni` (asynchronous
-assert; release synchronization is an integration requirement outside the
-delivered macro - 9.6, 9.9/10) and `jtag_trst_ni` (TAP reset, false path). The
+assert, release synchronized to `clk_i` by a 2-FF synchronizer inside
+`asic_top` since 29 November 2026 - 9.6, 9.9/10) and `jtag_trst_ni` (TAP reset, false path). The
 design also carries the specification's optional JTAG debug interface (PULP
 riscv-dbg debug module on an IEEE 1149.1 TAP, connected to the CV32E40P debug
 port - `JTAG_DEBUG`, 9.4, 9.9/9). Inputs/outputs are macro pins
@@ -49,7 +49,7 @@ in the final LEF/DEF (Section 2).
 
 | Port | Direction | Width | Function |
 |---|---|---|---|
-| `clk_i` / `rst_ni` | input | 1/1 | system clock / asynchronous reset (release synchronization outside the macro, 9.6) |
+| `clk_i` / `rst_ni` | input | 1/1 | system clock / asynchronous reset (release synchronized inside `asic_top`, 9.6) |
 | `uart_rxd_i` / `uart_txd_o` | input/output | 1/1 | UART0 (console + BLG1 vector reception) |
 | `uart1_rxd_i` / `uart1_txd_o` | input/output | 1/1 | UART1 (stream DMA input) |
 | `gpio_in_i` / `gpio_out_o` | input/output | 32/32 | GPIO (inputs with 2FF synchronizers) |
@@ -551,15 +551,19 @@ as `PNR_SDC_FILE` and `SIGNOFF_SDC_FILE`, `results/config/resolved.json`), and
   +31.314 ns (FF), worst removal slack +1.225 ns (TT) / +2.708 ns (SS) /
   +0.755 ns (FF) at the 37 ns signoff (`reports/timing/*/max.rpt`,
   `min.rpt`; the September 6 run gave +12.515 / +6.567 / +14.943 and
-  +0.390 / +1.024 / +0.199 ns at 20 ns). **Synchronizing
-  the release of `rst_ni` to `clk` is an integration requirement on the pad
-  ring / reset controller outside the delivered macro** - the FPGA
-  prototype implements exactly that with a 2-FF release synchronizer
-  (`rtl/fpga_top.sv`, `rst_sync_n`); see the known-limitation entry 9.9/10.
-  (The comment block above line 41 of `design.sdc` still uses the earlier
-  wording "synchronization is done at the chip top level"; this section is
-  the authoritative statement, the SDC file is left byte-identical to the
-  delivery run.) `jtag_trst_ni` (asynchronous TAP reset, IEEE 1149.1 TRST)
+  +0.390 / +1.024 / +0.199 ns at 20 ns). **Since 29 November 2026
+  `asic_top` synchronizes the release of `rst_ni` to `clk` itself** with the
+  same 2-FF release synchronizer as the FPGA prototype (`rtl/asic/asic_top.sv`
+  and `rtl/fpga_top.sv`, `rst_sync_n`). The `rst_ni` false path now ends at
+  the asynchronous pins of those two flip-flops; the `rst_sync_n` net into
+  `soc_top` is a clocked startpoint, so every recovery/removal check on the
+  reset pins is timed from it as well as from `dm_ndmreset`. The numbers in
+  this section are from the run before that change; the next LibreLane run
+  re-measures them (see 9.9/10).
+  (The comment block above line 41 of `design.sdc` says "synchronization is
+  done at the chip top level"; with the synchronizer in `asic_top` that is now
+  literally true, and the SDC file is still byte-identical to the delivery
+  run.) `jtag_trst_ni` (asynchronous TAP reset, IEEE 1149.1 TRST)
   is a false path for the same reason (JTAG block at the end of
   `design.sdc`).
 - **False path (asynchronous inputs):** via `set_false_path -from`:
@@ -592,7 +596,7 @@ the official run; this table is documentation consolidation only.
 | `set_clock_uncertainty -setup` (line 27) | 0.500 ns | Jitter + skew budget (Section 3.2 "recommended" item); a pessimistic constant since the source is not finalized. |
 | `set_clock_uncertainty -hold` (line 28) | 0.100 ns | Hold side of the same budget; margin against the skew measured after CTS. |
 | `set_clock_transition` (line 29) | 0.150 ns | Clock input transition time assumption (typical value in the absence of a pad model). |
-| `set_false_path -from rst_ni` (line 43) | - | One of the two reset false paths (the other is `jtag_trst_ni`, JTAG block). `rst_ni` is a primary asynchronous input with no launching clock (release synchronization is expected from the integrating pad ring / reset controller); the reset network is timed from the `dm_ndmreset` startpoint (asynchronous path group, 0 violations, worst removal +0.755 ns FF at the 37 ns signoff (+0.199 ns in the superseded September 6 run)). Carries no real data timing; the Section 3.2 rule "gercekte zamanlanan yol false path yapilamaz" (EN: a genuinely timed path must not be made a false path) is not violated. |
+| `set_false_path -from rst_ni` (line 43) | - | One of the two reset false paths (the other is `jtag_trst_ni`, JTAG block). `rst_ni` is a primary asynchronous input with no launching clock (since 29 November 2026 it only reaches the 2-FF release synchronizer in `asic_top`; the reset network is timed from its `rst_sync_n` output and from the `dm_ndmreset` startpoint (asynchronous path group, 0 violations, worst removal +0.755 ns FF at the 37 ns signoff (+0.199 ns in the superseded September 6 run)). Carries no real data timing; the Section 3.2 rule "gercekte zamanlanan yol false path yapilamaz" (EN: a genuinely timed path must not be made a false path) is not violated. |
 | `set_false_path -from` asynchronous inputs (lines 60-61) | `gpio_in_i*`, `uart_rxd_i`, `uart1_rxd_i` | 2FF synchronizer (`gpio_axil.sv:44-50`) and asynchronous serial lines; no meaningful arrival window relative to `clk`. A synchronous input_delay produces spurious violations (measured: the TT worst hold path had come out as `gpio_in_i[0]`). |
 | `set_input_delay` (lines 70-71) | max 6.000 / min 0.500 ns | ~30% input budget of the 20 ns PnR period (16% of the 37 ns signoff period) for the inputs that remain synchronous (`i2c_sda_i`, `qspi_io_i*`); ports are given as an explicit list for tool portability. |
 | `set_output_delay` (lines 72-73) | max 6.000 / min 0.500 ns | ~30% output budget (16% at the 37 ns signoff) for ALL outputs; sufficient margin for the low-speed peripherals (UART/I2C/QSPI/GPIO). |
@@ -1098,13 +1102,18 @@ is named as such):
      `common_cells_v1.38.0_SHL-0.51.txt`, `tech_cells_generic_SHL-0.51.txt`
      (9.13); pins in `rtl/debug/VENDOR.md`.
 
-10. **`rst_ni` release is not synchronized inside `asic_top` (integration
-    requirement, declared).** The delivered macro has no pad ring; a 2-FF
-    release synchronizer on `rst_ni` is an integration requirement of the
-    chip top level (the FPGA prototype implements it in `rtl/fpga_top.sv`,
-    `rst_sync_n`). No signoff number depends on it: the reset network's
-    recovery/removal checks are timed from the `dm_ndmreset` startpoint and
-    close at all three corners (9.6).
+10. **`rst_ni` release synchronizer (resolved in RTL on 29 November 2026,
+    signoff to be re-run).** The delivered run had no synchronizer inside
+    `asic_top`; `rst_ni` went from the pad straight to the asynchronous reset
+    pins and release synchronization was left to the chip top level. `asic_top`
+    now has the same 2-FF release synchronizer as `rtl/fpga_top.sv`
+    (`rst_sync_n`; assert stays asynchronous, release is two `clk` cycles
+    late), behind the `RST_SYNC` define, which is on in the delivered
+    configuration (`asic/filelist.f`, `config.yaml`, `soc_files.f`) like
+    `FC1_FIX` and `I2C_SDA_SYNC`; with the defines off `asic_top` is still
+    identical to the signed run (`make jtag-equiv`). The GDS and the timing numbers in this README predate that change;
+    the next LibreLane run re-measures the reset network from `rst_sync_n`
+    (9.6). `make asic-top-sim` runs `asic_top` with the synchronizer.
 
 11. **Flow warnings: declared and inventoried; none affects signoff.** New
     in `RUN_final_2026-09-06` (absent from the August 14 run's
