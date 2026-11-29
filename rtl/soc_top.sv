@@ -222,7 +222,7 @@ module soc_top #(
         .clk_i(clk_i), .rst_ni(rst_ni), .testmode_i(1'b0),
         .next_dm_addr_i(32'd0),                 // zincirde baska DM yok
         .ndmreset_o(dm_ndmreset),
-        .ndmreset_ack_i(dm_ndmreset),           // sistem reseti bagli degil: aninda ack
+        .ndmreset_ack_i(dm_ndmreset),           // ndmreset sys_rst_n'i surer (yukarida); ayri bir reset denetleyicisi yok, aninda ack
         .dmactive_o(dm_active),
         .debug_req_o(dm_debug_req), .unavailable_i(1'b0),
         .hartinfo_i(DM_HARTINFO),
@@ -661,10 +661,11 @@ module soc_top #(
         i_data_sram (.clk_i(clk_i), .rst_ni(sys_rst_n), .slv(data_sram_bus));
 
     // ai_sram arbiter cikisina bagli
-    // REG_RDATA=1 SADECE burada: sky130 SRAM makrosunun dout'u dusen kenarda
-    // gecerli oldugu icin okuma verisi tuketiciye yarim cevrimde ulasiyordu.
+    // REG_RDATA=1 burada ve veri SRAM'inde (yukarida) acik, buyruk SRAM'inde
+    // kapali: sky130 SRAM makrosunun dout'u dusen kenarda gecerli oldugu icin
+    // okuma verisi tuketiciye yarim cevrimde ulasiyordu.
     // 6 Agustos 2026 olcumu: ai_sram -> CPU yolunda 888 setup ihlali, en kotusu
-    // -3,094 ns (ILK kosusu, yolda short yok - en temiz olcum). Buyruk ve veri
+    // -3,094 ns (ILK kosusu, yolda short yok - en temiz olcum). Buyruk
     // SRAM'inde ACILMADI: orada +1 cevrim CPU'nun her getirmesini yavaslatirdi.
     axi_sram_wrapper #(.AXI_ID_WIDTH(5), .SRAM_BYTES(30720),
                        .INIT_FILE("ai_sram_init.hex"), .REG_RDATA(1'b1))

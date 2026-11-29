@@ -424,9 +424,16 @@ module qspi_master_axil (
                 SPI_DATA_TX: begin
                     if (sclk_rising) begin
                         if (bit_cnt < lane_w) begin
-                            if (data_byte_cnt >= {1'b0, ccr_data_len})
+                            if (data_byte_cnt >= {1'b0, ccr_data_len}) begin
                                 spi_state <= SPI_CS_DEASSERT;
-                            else begin
+                                // Kismi son word (uzunluk 4'un kati degil): word
+                                // yalniz 4. baytinda pop'laniyordu, kalan word FIFO'da
+                                // kalip sonraki yazmanin ilk verisi olarak gidiyordu.
+                                // tx_byte_pos != 0 ise mevcut word tuketildi ama
+                                // pop'lanmadi -> simdi pop'la.
+                                if (tx_byte_pos != 2'd0 && tx_rd_ptr != tx_wr_ptr)
+                                    tx_rd_ptr <= tx_rd_ptr + 1;
+                            end else begin
                                 data_byte_cnt <= data_byte_cnt + 1;
                                 bit_cnt       <= 3'd7;
                                 case (tx_byte_pos)
@@ -514,21 +521,25 @@ module qspi_master_axil (
             if (s_axi_wready && s_axi_wvalid && s_axi_awready && s_axi_awvalid) begin
                 case (write_addr)
                     ADDR_CCR: begin
-                        ccr_instr     <= s_axi_wdata[7:0];
-                        ccr_data_mode <= s_axi_wdata[9:8];
-                        ccr_dir       <= s_axi_wdata[10];
-                        ccr_dummy     <= s_axi_wdata[15:11];
-                        ccr_data_len  <= s_axi_wdata[23:16];
-                        ccr_prescaler <= s_axi_wdata[30:25];
+                        // SPI motoru ccr_* alanlarini transfer boyunca canli okur.
+                        // Alanlar yalniz bosta ve baslatan (bit 31 = 0) yazmada
+                        // guncellenir: mesgulken yazma veya CCR[31] ile durum
+                        // temizleme ucustaki transferi artik bozmaz.
                         if (s_axi_wdata[31]) cmd_clr_sta <= 1'b1;
                         else if (!sta_busy) begin
+                            ccr_instr     <= s_axi_wdata[7:0];
+                            ccr_data_mode <= s_axi_wdata[9:8];
+                            ccr_dir       <= s_axi_wdata[10];
+                            ccr_dummy     <= s_axi_wdata[15:11];
+                            ccr_data_len  <= s_axi_wdata[23:16];
+                            ccr_prescaler <= s_axi_wdata[30:25];
                             cmd_start   <= 1'b1;
                             // synthesis translate_off
                             $display("[%0t QSPI] CCR write ccr=%08x adr=%08x", $time, s_axi_wdata, qspi_adr);
                             // synthesis translate_on
                         end
                     end
-                    ADDR_ADR: qspi_adr <= s_axi_wdata;
+                    ADDR_ADR: if (!sta_busy) qspi_adr <= s_axi_wdata;  // adres fazi canli okur
                     ADDR_DR: begin
                         cmd_tx_push <= 1'b1;
                         cmd_tx_data <= s_axi_wdata;
@@ -536,8 +547,11 @@ module qspi_master_axil (
                     ADDR_FCR: begin
                         if (s_axi_wdata[0]) cmd_rx_flush <= 1'b1;
                         if (s_axi_wdata[1]) cmd_tx_flush <= 1'b1;
-                        cfg_addr4b    <= s_axi_wdata[2];   // 4B adres modu
-                        cfg_addr_mode <= s_axi_wdata[4:3]; // adres fazi modu
+                        // adres modu bitleri transfer boyunca canli okunur
+                        if (!sta_busy) begin
+                            cfg_addr4b    <= s_axi_wdata[2];   // 4B adres modu
+                            cfg_addr_mode <= s_axi_wdata[4:3]; // adres fazi modu
+                        end
                     end
                     default: ;
                 endcase

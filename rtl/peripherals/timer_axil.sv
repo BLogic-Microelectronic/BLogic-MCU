@@ -66,45 +66,51 @@ module timer_axil (
     assign timer_irq_o = (tim_evn != 32'd0);
  
     // Timer sayaç mantığı
+    //   Yukari mod (MOD=1): 0 -> ARE, ARE'de event + 0'a reload.
+    //   Asagi mod  (MOD=0): ARE -> 0, 0'da event + ARE'ye reload.
+    // Her iki modda periyot (ARE + 1) tik. Eskiden asagi mod 0'dan baslayip
+    // sararak ARE'ye iniyordu (periyot 2^32 - ARE); test yalniz
+    // ARE = 0xFFFFFFFF kullandigi icin fark gorunmuyordu.
+    // CLR sayaci modun baslangic degerine kurar (yukari: 0, asagi: ARE).
+    // EVC artik sayaci durdurmaz: eskiden EVC yazilan cevrimde sayma
+    // atlaniyordu ve her ISR'de bir tik kayboluyordu. Ayni cevrimde gelen
+    // yeni event de kaybolmaz (EVN = 1 olur).
+    logic tick, tim_event;
+    assign tick      = tim_ena && (prescale_cnt >= tim_pre);
+    assign tim_event = tick && (tim_mod ? (tim_cnt == tim_are) : (tim_cnt == 32'd0));
+
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if (!rst_ni) begin
             tim_cnt      <= 32'd0;
             tim_evn      <= 32'd0;
             prescale_cnt <= 32'd0;
         end else begin
-            // Clear komutu
+            // Event sayaci: EVC temizler, ayni cevrimdeki event korunur
+            if (wr_evc_hit)
+                tim_evn <= {31'd0, tim_event};
+            else if (tim_event)
+                tim_evn <= tim_evn + 32'd1;
+
             if (wr_clr_hit) begin
-                tim_cnt      <= 32'd0;
+                tim_cnt      <= tim_mod ? 32'd0 : tim_are;
                 prescale_cnt <= 32'd0;
-            end
-            // Event clear komutu
-            else if (wr_evc_hit) begin
-                tim_evn <= 32'd0;
-            end
-            // Normal çalışma
-            else if (tim_ena) begin
-                // her (tim_pre+1) cycle'da bir sayacı güncelle
-                if (prescale_cnt >= tim_pre) begin
+            end else if (tim_ena) begin
+                // her (tim_pre+1) cycle'da bir sayaci guncelle
+                if (tick) begin
                     prescale_cnt <= 32'd0;
- 
-                    // hedefe ulaşınca sıfırla, event artır
-                    if (tim_cnt == tim_are) begin
-                        tim_cnt <= 32'd0;
-                        tim_evn <= tim_evn + 1;
-                    end else begin
-                        // Yukarı/aşağı sayma
-                        if (tim_mod)
-                            tim_cnt <= tim_cnt + 1;
-                        else
-                            tim_cnt <= tim_cnt - 1;
-                    end
+                    if (tim_event)
+                        tim_cnt <= tim_mod ? 32'd0 : tim_are;   // reload
+                    else if (tim_mod)
+                        tim_cnt <= tim_cnt + 32'd1;
+                    else
+                        tim_cnt <= tim_cnt - 32'd1;
                 end else begin
-                    prescale_cnt <= prescale_cnt + 1;
+                    prescale_cnt <= prescale_cnt + 32'd1;
                 end
             end
         end
     end
- 
+
     // AXI-Lite yazma FSM
     logic aw_en;
     logic [4:0] write_addr;

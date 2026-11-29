@@ -4,7 +4,9 @@
 # Licensed under the GNU General Public License version 3 only.
 # See the LICENSE file in the repository root for the full license text.
 
-# link.ld .srodata/.sdata/.sbss toplamazsa bu bolumler bellege yuklenmez.
+# link.ld artik .srodata/.sdata/.sbss'i .rodata/.data/.bss icine topluyor;
+# bu betik bir linker betigi degisikligi bunu bozarsa yakalamak icin duruyor.
+# Toplanmazsa bu bolumler bellege yuklenmez.
 # GCC kucuk (varsayilan <8 B) salt-okunur nesneleri oraya koyar; degisken
 # indisli okuma 0 doner, sabit indisli okuma derleyici immediate'ina
 # katlandigi icin dogru calisir - bu yuzden hata sessizdir.
@@ -15,7 +17,7 @@ elf="${1:-build/test.elf}"
 n=$(riscv32-unknown-elf-size -A "$elf" 2>/dev/null | awk '/\.s(rodata|data|bss)/{s+=$2} END{print s+0}')
 if [ "$n" -ne 0 ]; then
     echo "[SRODATA] ERROR: $elf has $n bytes in .srodata/.sdata/.sbss."
-    echo "          link.ld does not collect these sections, so they would not be loaded into memory."
+    echo "          The linker script left them as separate sections, so they would not be loaded into memory."
     riscv32-unknown-elf-size -A "$elf" | grep -E '\.s(rodata|data|bss)'
     exit 1
 fi

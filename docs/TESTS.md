@@ -34,7 +34,7 @@ Log: `obj_dir_uart_stp/uart_stp_run.log`
 
 ### uart-stream: UART_1 stream DMA
 
-Proves that the UART_1 stream block writes received bytes into memory through its AXI4 master as correct little-endian words, handles partial words, register locking, abort and restart, and still works as an ordinary UART when the DMA is idle.
+Proves that the UART_1 stream block writes received bytes into memory through its AXI4 master as correct little-endian words, handles partial words, register locking, abort and restart, keeps its completion interrupt pending until software clears it, still works as an ordinary UART when the DMA is idle, and transmits 1, 1.5 or 2 stop bits as selected by STP.
 
 Run: make uart-stream
 
@@ -42,12 +42,13 @@ Checks:
 
 - The testbench acts as AXI-Lite master for the CSRs and as an AXI4 slave memory (8 KB window at 0x0003_0000, pre-filled with 0xAA); bytes are driven on RXD as 8N1 frames at CPB = 64.
 - Every AXI4 write from the DUT is checked: single beat (AWLEN = 0), 4-byte size, word-aligned address inside the window and WLAST asserted; any violation stops the run with $fatal.
-- Scenario A, basic DMA of 16 bytes: BUSY is set and stream_active_o is high after START; after DONE, BUSY and stream_active_o are low, the received count in SSTA[31:16] is 16, an IRQ pulse was seen and the 4 words in memory equal the sent pattern in little-endian order.
+- Scenario A, basic DMA of 16 bytes: BUSY is set and stream_active_o is high after START; after DONE, BUSY and stream_active_o are low, the received count in SSTA[31:16] is 16, the interrupt was raised and is still pending 20 cycles later (SSTA[2] = 1), a STRM_CTRL[2] write clears it, and the 4 words in memory equal the sent pattern in little-endian order.
 - Scenario B, partial word of 7 bytes at offset 0x40: the received count is 7, the first word is complete and the last word holds 3 bytes with the untouched top byte still 0xAA (byte-strobe write 0111).
 - Scenario C: a write to SADR while the transfer is busy is ignored; SADR reads back the original address and the data lands at that address.
 - Scenario D, ABORT after 3 of 8 bytes: BUSY clears within 1000 status reads, DONE is not set and no IRQ is raised; a new 4-byte transfer then completes correctly and the aborted region still reads 0xAAAAAAAA.
 - Scenario E, DMA idle: a received byte 0x5A sets CFG[1] and is read from RDR, and a byte written to TDR completes with CFG[2] set.
-- Pass: the testbench prints TEST SUCCESS after all 5 scenarios; any $fatal, a DONE poll limit of 50000 reads or the 20 ms watchdog fails the run.
+- Scenario F, UART_1 stop bits: for STP = 0, 1, 2 and 3 a byte 0xFF is sent and the cycles from the start edge to TX_DONE are measured; STP = 0 must give 10 bit times (within 8 cycles), STP = 1 half a bit more, STP = 2 one bit more, and STP = 3 the same as STP = 2 (within 4 cycles).
+- Pass: the testbench prints TEST SUCCESS after all 6 scenarios; any $fatal, a DONE poll limit of 50000 reads or the 20 ms watchdog fails the run.
 
 Test files: `verif/tb/uart_stream_tb.sv`
 
@@ -772,7 +773,7 @@ Design files: `rtl/ai_accelerator/ai_accelerator.sv`, `rtl/soc_top.sv`, `rtl/cor
 
 ### timer_irq_test: Timer count, reload, prescaler, down mode and interrupt (irq 16)
 
-Proves the timer's up-count with auto-reload, prescaler, down-count wrap, register read-back and event clear, and that its level interrupt on line 16 is taken and cleared from the ISR.
+Proves the timer's up-count with auto-reload, prescaler, down-count reload, register read-back and event clear, and that its level interrupt on line 16 is taken and cleared from the ISR.
 
 Run: make soc-timer (part of make test-all); make coverage
 
@@ -781,7 +782,7 @@ Checks:
 - Phase 1 (up mode, PRE=0, ARE=9): EVN must reach 2 within the polling timeout; a write of 0xDEADBEEF to the read-only CNT is issued (the value is not checked)
 - Phase 1 read-back: PRE=0, ARE=9, MOD=1, ENA=1, CLR reads 0, EVC reads 0; after writing EVC, EVN must read 0
 - Phase 2 (PRE=4, ARE=3): EVN must reach 1 within the timeout
-- Phase 3 (down mode, ARE=0xFFFFFFFF): EVN must reach 1 within the timeout (wrap from 0)
+- Phase 3 (down mode, ARE=9): after CLR, CNT must read 9 (CLR loads ARE in down mode); EVN must reach 2 within the polling timeout (period ARE+1, not 2^32-ARE as before the fix); CNT must stay within 0..9
 - Phase 4 (interrupt, ARE=19, mie[16] and MIE set): the ISR must run, exactly once, must read a non-zero EVN, and EVN must read 0 after the interrupt
 - Only if all checks pass does the firmware print "[TIMER] PASS" and "Hello World from BLogic MCU!\n" (compared by the simulator); make soc-timer also requires result=PASS in result.log
 
@@ -804,7 +805,7 @@ Checks:
 - STRM_ADDR (0x37000) and STRM_LEN (8) must read back the written values
 - After STRM_CTRL start and 8 bytes 0xA0..0xA7 sent, STRM_STAT.DONE must set within the timeout, the received count (STRM_STAT bits 31:16) must be 8, BUSY must be 0, and AI SRAM must hold 0xA3A2A1A0 and 0xA7A6A5A4
 - Abort: with LEN=16, start, 4 bytes, then STRM_CTRL=2, BUSY must drop within the timeout and DONE must stay 0
-- The irq 18 pulse is not checked by the firmware (it is only reported; the interrupt functional coverage counter observes it)
+- The irq 18 level is not checked by the firmware (it is only reported; the interrupt functional coverage counter observes its rising edge); make uart-stream checks that it stays pending and is cleared by STRM_CTRL[2]
 - Only if all checks pass does the firmware print "[STRM] PASS" and "Hello World from BLogic MCU!\n" (compared by the simulator); make soc-strm also requires result=PASS in result.log
 
 Registers: `UART1.CPB`, `UART1.STP`, `UART1.TDR`, `UART1.CFG`, `UART1.RDR`, `UART1.STRM_ADDR`, `UART1.STRM_LEN`, `UART1.STRM_CTRL`, `UART1.STRM_STAT`, `UART0.CPB`, `UART0.TDR`, `UART0.CFG`
@@ -875,7 +876,7 @@ Design files: `rtl/core/cv32e40p/rtl/cv32e40p_alu.sv`, `rtl/core/cv32e40p/rtl/cv
 
 ### qspi_fifo_err_test: QSPI FIFO, flush and status error paths
 
-Proves the QSPI master's TX FIFO full and overflow detection, status clearing through CCR bit 31, TX and RX FIFO flush, register read-back, and write-direction, command-only and x4 write transfers. The RX underflow branch is documented as unreachable and not tested.
+Proves the QSPI master's TX FIFO full and overflow detection, status clearing through CCR bit 31, TX and RX FIFO flush, register read-back, write-direction, command-only and x4 write transfers, the pop of a partly used last TX word, and that CCR and ADR writes while busy leave the running transfer unchanged. The RX underflow branch is documented as unreachable and not tested.
 
 Run: make qspi-err (part of make test-all); make coverage
 
@@ -887,7 +888,9 @@ Checks:
 - RX flush: rx_empty is 1, rx_full is 0 and no error is raised
 - Read-back: ADR=0x00ABCDEF, CCR=0x08040501 (after the command completes), FCR address-4-byte bit set and cleared
 - Write direction with address phase, write without address (FCR[4:3]=10), command only (0x06) and x4 write: each must finish with BUSY=0 and DONE=1, and the error field must be 0 where checked
-- All 25 checks are counted; the golden file requires UART_0 output to contain "[QSPI-ERR] passed=25 failed=0  RESULT: PASS" (compared by the simulator, CPB 64, MAX_CYCLES 3000000)
+- Partial last word: after a 2-byte write (WRR) the TX FIFO must be empty (before the fix the word stayed in the FIFO and went out as the first data of the next write)
+- Writes while busy: during an 8-byte write, an ADR write and a CCR status-clear write are issued; BUSY must still be 1 after them, and after DONE, CCR must read 0x08070501, ADR 0x00ABCDEF and the TX FIFO must be empty
+- All 32 checks are counted; the golden file requires UART_0 output to contain "[QSPI-ERR] passed=32 failed=0  RESULT: PASS" (compared by the simulator, CPB 64, MAX_CYCLES 3000000)
 
 Registers: `QSPI.FCR`, `QSPI.CCR`, `QSPI.DR`, `QSPI.STA`, `QSPI.ADR`, `UART0.CPB`, `UART0.TDR`, `UART0.CFG`
 

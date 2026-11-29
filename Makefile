@@ -75,7 +75,7 @@ uart-stream:
 	cd $(UARTSTRM_DIR) && ./uart_stream_sim 2>&1 | tee uart_stream_run.log
 	@python3 scripts/test_report.py uart-stream $(UARTSTRM_DIR) --log $(UARTSTRM_DIR)/uart_stream_run.log || true
 	@grep -aq "TEST SUCCESS" $(UARTSTRM_DIR)/uart_stream_run.log \
-	    && echo "[UART-STREAM] PASS: UART_1 stream DMA into the AI SRAM, 5 scenarios (log: $(UARTSTRM_DIR)/uart_stream_run.log)" \
+	    && echo "[UART-STREAM] PASS: UART_1 stream DMA into the AI SRAM and stop bits, 6 scenarios (log: $(UARTSTRM_DIR)/uart_stream_run.log)" \
 	    || { echo "[UART-STREAM] FAIL (log: $(UARTSTRM_DIR)/uart_stream_run.log)"; exit 1; }
 
 # QSPI boot akisi (her kosuda temiz build)
@@ -150,7 +150,7 @@ soc-timer:
 	    && echo "[SOC-TIMER] PASS: count, reload, prescaler and interrupt 16 (log: logs/sim/timer_irq_test/)" \
 	    || { echo "[SOC-TIMER] FAIL (log: logs/sim/timer_irq_test/)"; exit 1; }
 
-# UART_1 stream DMA: RX -> bellek + irq18 pulse (covergroup bini)
+# UART_1 stream DMA: RX -> bellek + irq18 (sticky, covergroup bini)
 soc-strm:
 	# Rebuild the model, so that RTL changes are picked up.
 	rm -rf obj_dir build
@@ -642,7 +642,7 @@ QSPI_ERR_CPB ?= 64
 qspi-err:
 	rm -rf obj_dir build
 	@mkdir -p build/qspi_err
-	@printf '[QSPI-ERR] passed=25 failed=0  RESULT: PASS' > build/qspi_err/golden.txt
+	@printf '[QSPI-ERR] passed=32 failed=0  RESULT: PASS' > build/qspi_err/golden.txt
 	$(MAKE) -f Makefile.verilator sim FW_SRC=sw/tests/qspi_fifo_err_test.c \
 	    EXTRA_CFLAGS="-DQSPI_ERR_CPB=$(QSPI_ERR_CPB)" \
 	    SIM_PLUSARGS="+CPB=$(QSPI_ERR_CPB) \
@@ -846,7 +846,7 @@ help:
 	@printf '%s\n' ''
 	@printf '%s\n' 'Peripherals'
 	@printf '%s\n' '  make uart-stp            UART with 1, 1.5 and 2 stop bits (UART testbench)'
-	@printf '%s\n' '  make uart-stream         UART_1 stream DMA into the AI SRAM, 5 scenarios (UART_1 testbench)'
+	@printf '%s\n' '  make uart-stream         UART_1 stream DMA into the AI SRAM and stop bits, 6 scenarios (UART_1 testbench)'
 	@printf '%s\n' '  make soc-strm            UART_1 stream in the SoC, with interrupt 18'
 	@printf '%s\n' '  make soc-timer           Timer count, reload, prescaler and interrupt 16'
 	@printf '%s\n' '  make i2c-sys             I2C master against an echo slave (write, read, NACK)'

@@ -41,7 +41,7 @@ for T in $TESTS; do
       qspi_fifo_err_test)
         # Kendi golden dizgesi var; varsayilan "Hello World" aranirsa FAIL doner.
         # golden.txt "rm -rf build"den SONRA uretiliyor (asagida), yoksa silinir.
-        # CPB=64: 25 kontrolun raporu 1840 bayt; 434'te ~7,8 M cevrim suruyor
+        # CPB=64: 32 kontrolun raporu (25 kontrolde 1840 bayt idi); 434'te ~7,8 M cevrim suruyor
         # ve butceyi asiyor (olculdu: cycles=8000000, log ortada kesildi).
         # UART burada yalniz raporlama kanali - olculen QSPI yollarinin
         # hicbiri baud hizina bagli degil.
@@ -53,7 +53,7 @@ for T in $TESTS; do
     [ "$T" = "qspi_test" ] && printf 'AA\nBB\nCC\nDD\n' > obj_dir/flash.hex
     if [ "$T" = "qspi_fifo_err_test" ]; then
         mkdir -p build/qspi_err
-        printf '[QSPI-ERR] passed=25 failed=0  RESULT: PASS' > build/qspi_err/golden.txt
+        printf '[QSPI-ERR] passed=32 failed=0  RESULT: PASS' > build/qspi_err/golden.txt
     fi
     make -f Makefile.verilator sim COVERAGE=1 FW_SRC=sw/tests/$T.c "${EXTRA[@]}" \
         >"$PROJ/logs/coverage/${T}_sim.log" 2>&1 \

@@ -207,6 +207,43 @@ int main(void) {
     kontrol("no error", 0U, sta_err());
     QSPI->CCR = CCR_CLR_STA;
 
+    /* ---------------------------------------------------------- vaka 10
+       Kismi son word: uzunluk 4'un kati degilse son word eskiden TX FIFO'da
+       kaliyor, bir sonraki yazmanin ilk verisi olarak gidiyordu (word yalniz
+       4. baytinda pop'laniyordu). 2 baytlik WRR sonrasi FIFO bos olmali. */
+    uart_puts(UART0, "[10] partial last word is popped from the TX FIFO\n");
+    QSPI->FCR = FCR_ADDR_OFF | FCR_TX_FLUSH | FCR_RX_FLUSH;
+    QSPI->CCR = CCR_CLR_STA;
+    QSPI->DR  = 0x0000A55AU;
+    QSPI->CCR = 0x08010501U;              /* WRR, x1, yazma, 2 bayt */
+    tmo = 200000U;
+    while ((QSPI->STA & STA_BUSY) && --tmo) { }
+    kontrol("2-byte write done", STA_DONE, QSPI->STA & STA_DONE);
+    kontrol("tx_empty after a 2-byte write", STA_TX_EMPTY, QSPI->STA & STA_TX_EMPTY);
+    QSPI->CCR = CCR_CLR_STA;
+
+    /* ---------------------------------------------------------- vaka 11
+       Mesgulken CCR/ADR yazmalari ucustaki transferi bozmamali. Eskiden
+       CCR[31] ile durum temizleme bile tum CCR alanlarini (uzunluk, mod,
+       prescaler) degistiriyordu, ADR de canli okunuyordu. */
+    uart_puts(UART0, "[11] CCR and ADR writes while busy are ignored\n");
+    QSPI->FCR = FCR_ADDR_OFF | FCR_TX_FLUSH | FCR_RX_FLUSH;
+    QSPI->CCR = CCR_CLR_STA;
+    QSPI->ADR = 0x00ABCDEFU;
+    QSPI->DR  = 0x04030201U;
+    QSPI->DR  = 0x08070605U;
+    QSPI->CCR = 0x08070501U;              /* 8 bayt yazma, presc=4 */
+    QSPI->ADR = 0x00123456U;              /* mesgulken: yok sayilmali */
+    QSPI->CCR = CCR_CLR_STA;              /* mesgulken: alanlari degistirmemeli */
+    kontrol("still busy after the writes", STA_BUSY, QSPI->STA & STA_BUSY);
+    tmo = 200000U;
+    while ((QSPI->STA & STA_BUSY) && --tmo) { }
+    kontrol("transfer done", STA_DONE, QSPI->STA & STA_DONE);
+    kontrol("CCR kept during the transfer", 0x08070501U, QSPI->CCR);
+    kontrol("ADR kept during the transfer", 0x00ABCDEFU, QSPI->ADR);
+    kontrol("both words sent (tx_empty)", STA_TX_EMPTY, QSPI->STA & STA_TX_EMPTY);
+    QSPI->CCR = CCR_CLR_STA;
+
     uart_puts(UART0, "\n[QSPI-ERR] passed=");
     putu(gecen);
     uart_puts(UART0, " failed=");

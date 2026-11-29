@@ -68,7 +68,7 @@ The design has been verified through Verilator-based directed and randomized sim
 | Category | Specification |
 |---|---|
 | **Processor** | OpenHW Group **CV32E40P** — RV32IMC, 4-stage pipeline, M-mode only, OBI instruction & data ports |
-| **Bus Fabric** | PULP `axi_xbar` AXI4 Interconnect + custom AXI4-to-AXI4-Lite bridge + peripheral address decoder |
+| **Bus Fabric** | Custom AXI4 address router (`soc_axi_interconnect.sv`, uses the PULP `axi` package and `AXI_BUS` interface only) + custom AXI4-to-AXI4-Lite bridge + peripheral address decoder |
 | **CPU↔Bus** | Custom **OBI-to-AXI4** bridges for both instruction (ID 0) and data (ID 1) ports |
 | **Memory** | 1 KB Boot ROM, 8 KB Instruction SRAM, 8 KB Data SRAM, 30 KB AI SRAM (shared via arbiter) |
 | **Peripherals** | UART_0 (general I/O), UART_1 (DMA stream → AI SRAM), GPIO (16 inputs + 16 outputs, fixed direction per EK-2), Timer w/ IRQ, I²C Master, QSPI Master (x1/x2/x4 + 3B/4B addressing) |
@@ -90,12 +90,12 @@ The design has been verified through Verilator-based directed and randomized sim
 ### Block Description
 
 - **CV32E40P** is the application processor. Its Instruction OBI port (ID 0) and Data OBI port (ID 1) are bridged to AXI4 by two `obi_to_axi.sv` adapters.
-- The **AXI4 Interconnect** (`soc_axi_interconnect.sv`, based on `pulp-platform/axi`) routes master traffic to four AXI4 slaves: Boot ROM, Instruction SRAM, Data SRAM and the **AI SRAM Arbiter**, plus the **AXI4 → AXI4-Lite bridge** that feeds the peripheral subsystem.
+- The **AXI4 Interconnect** (`soc_axi_interconnect.sv`, a hand-written address router; from `pulp-platform/axi` only the `axi_pkg` types and the `AXI_BUS` interface are used, not `axi_xbar`) routes master traffic to four AXI4 slaves: Boot ROM, Instruction SRAM, Data SRAM and the **AI SRAM Arbiter**, plus the **AXI4 → AXI4-Lite bridge** that feeds the peripheral subsystem.
 - The **AI SRAM Arbiter** multiplexes the 30 KB AI SRAM between the CPU (read/write), the AI Accelerator's master port (read & write during inference) and the UART_1 streaming DMA (write-only path).
 - The **Peripheral Decoder** (`periph_decoder.sv`) decodes the 32-bit address bus into seven AXI4-Lite slave channels (UART_0, GPIO, Timer, UART_1 Stream, I²C, QSPI, AI Accelerator CSR).
 - Three independent **interrupt sources** feed the CV32E40P irq vector: `timer_irq[16]`, `ai_irq[17]`, `strm_irq[18]`.
 - The **QSPI Master** also connects to an **External Flash** through the FPGA's dedicated CCLK/STARTUPE2 path (Boot Loader flow).
-- The **JTAG debug subsystem** (PULP `riscv-dbg`): an IEEE 1149.1 TAP (`dmi_jtag_tap`; BSCANE2 on the FPGA) and DTM drive the **Debug Module** through a two-phase CDC; the DM's memory window (`0x0004_0000`, debug ROM, program buffer, `data0`) is a fifth AXI4 slave reached through the `axi_dm_slave` bridge from both CPU ports, `debug_req` enters the CV32E40P debug port and `ndmreset` resets everything except the DM and TAP (§10.10). *(Not yet drawn in the diagram above.)*
+- The **JTAG debug subsystem** (PULP `riscv-dbg`): an IEEE 1149.1 TAP (`dmi_jtag_tap`; BSCANE2 on the FPGA) and DTM drive the **Debug Module** through a two-phase CDC; the DM's memory window (`0x0004_0000`, debug ROM, program buffer, `data0`) is a fifth AXI4 slave reached through the `axi_dm_slave` bridge from both CPU ports, `debug_req` enters the CV32E40P debug port and `ndmreset` resets everything except the DM and TAP (§10.10).
 
 ---
 
@@ -129,10 +129,19 @@ The design has been verified through Verilator-based directed and randomized sim
 | Offset | Name | Access | Description |
 |---|---|---|---|
 | `0x00` | `CPB` | RW | Clock-per-bit = f_clk / baud; reset value 434 (115,200 baud at 50 MHz, `uart_axil.sv:92`). The UART core uses `CPB[18:3]` as its prescaler, so the bit time is rounded down to a multiple of 8 clocks (`uart_axil.sv:261`, `uart_tx.v:91`). At the 50 MHz FPGA clock: `434 → 432 → 115,741 baud` (+0.5 %), `217 → 216 → 231,481` (+0.5 %), `5208 → 9600`, `50 → 48 → 1,041,667` (+4.2 %, at the edge of the 8N1 tolerance — 115200 / 230400 are the rates used on the board). At the ASIC's verified 27.0 MHz the same rounding leaves no setting within tolerance of 1 Mbps — §13.8 |
-| `0x04` | `STP` | RW | Stop bit count: `0 = 1`, `1 = 1.5`, `2 = 2` |
+| `0x04` | `STP` | RW | Stop bit count: `0 = 1`, `1 = 1.5`, `2` or `3 = 2`, on both UARTs (`uart_axil.sv`, `uart_stream_axil.sv`) |
 | `0x08` | `RDR` | RO | Received data register |
 | `0x0C` | `TDR` | RW | Transmit data register |
 | `0x10` | `CFG` | RW | bit 0 = TX enable flag: set by software, cleared by hardware when the frame ends (`uart_axil.sv:193`); it does **not** start a transmission — the `TDR` write does (`uart_axil.sv:250`), a deviation from EK-2, §5.7 item 1 (the driver macro keeps the old name `UART_CFG_TX_START`, `blogic_mcu.h:61`). bit 1 = RX_READY, bit 2 = TX_DONE: set by hardware, cleared by writing 0 to the bit (`uart_axil.sv:197-198`) |
+
+UART_1 has these additional registers for the stream DMA into the AI SRAM (`uart_stream_axil.sv`):
+
+| Offset | Name | Access | Description |
+|---|---|---|---|
+| `0x14` | `STRM_ADDR` | RW | DMA start address (written only while the DMA is idle); reset `0x0003_0000` |
+| `0x18` | `STRM_LEN` | RW | Number of bytes to receive; reset 1960 |
+| `0x1C` | `STRM_CTRL` | WO | bit 0 = START, bit 1 = ABORT, bit 2 = clear the pending interrupt |
+| `0x20` | `STRM_STAT` | RO | bit 0 = BUSY, bit 1 = DONE, bit 2 = interrupt pending (`irq_i[18]`), bits [31:16] = bytes received |
 
 ### 5.2 GPIO (`0x4000_0100`)
 
@@ -149,10 +158,10 @@ The design has been verified through Verilator-based directed and randomized sim
 | `0x04` | `ARE` | RW | Auto-reload value |
 | `0x08` | `CLR` | RW | Clear |
 | `0x0C` | `ENA` | RW | Enable |
-| `0x10` | `MOD` | RW | Mode |
+| `0x10` | `MOD` | RW | Mode: `1` = up (0 → `ARE`, event and reload to 0 at `ARE`), `0` = down (`ARE` → 0, event and reload to `ARE` at 0). Both modes have a period of `ARE` + 1 ticks. `CLR` loads the start value of the current mode (0 up, `ARE` down) |
 | `0x14` | `CNT` | RO | Counter value |
 | `0x18` | `EVN` | RO | Event counter |
-| `0x1C` | `EVC` | RW | Event clear |
+| `0x1C` | `EVC` | RW | Event clear. Counting continues in the cycle of the write, and an event in that cycle leaves `EVN` = 1 |
 
 ### 5.4 I²C Master (`0x4000_0400`)
 
@@ -181,11 +190,11 @@ The design has been verified through Verilator-based directed and randomized sim
 
 | Offset | Name | Access | Description |
 |---|---|---|---|
-| `0x00` | `CCR` | RW | A write with bit 31 = 0 starts a transaction when the controller is idle (`qspi_master_axil.sv:518-520`). `[7:0]` instruction byte (any opcode, set by software), `[9:8]` data phase `00` none / `01` x1 / `10` x2 / `11` x4, `[10]` 0 = read, 1 = write, `[15:11]` dummy cycles, `[23:16]` data bytes − 1, `[24]` reserved, `[30:25]` prescaler: **SCLK = f_clk / (2 × (PRE + 1))** (reset value 1; §5.7 item 5), `[31]` = 1 clears `STA[0]` and `STA[11:8]` without starting a transaction |
-| `0x04` | `ADR` | RW | Flash address: `ADR[23:0]` is sent in 3-byte mode, `ADR[31:0]` in 4-byte mode (`FCR[2]`) |
-| `0x08` | `DR` | RW | Write: push into the 64 × 32-bit TX FIFO. Read: pop the 64 × 32-bit RX FIFO. Bytes are packed little-endian (first byte on the wire in `[7:0]`). Reading an empty RX FIFO returns 0 and sets no error (§5.7 item 6) |
+| `0x00` | `CCR` | RW | A write with bit 31 = 0 starts a transaction when the controller is idle (`qspi_master_axil.sv:518-520`). `[7:0]` instruction byte (any opcode, set by software), `[9:8]` data phase `00` none / `01` x1 / `10` x2 / `11` x4, `[10]` 0 = read, 1 = write, `[15:11]` dummy cycles, `[23:16]` data bytes − 1, `[24]` reserved, `[30:25]` prescaler: **SCLK = f_clk / (2 × (PRE + 1))** (reset value 1; §5.7 item 5), `[31]` = 1 clears `STA[0]` and `STA[11:8]` without starting a transaction. The fields are written only by a write that starts a transaction: a `CCR` write while busy, or a status-clear write, leaves them unchanged |
+| `0x04` | `ADR` | RW | Flash address: `ADR[23:0]` is sent in 3-byte mode, `ADR[31:0]` in 4-byte mode (`FCR[2]`). Ignored while busy |
+| `0x08` | `DR` | RW | Write: push into the 64 × 32-bit TX FIFO; a word is popped when it has been sent, including a partly used last word of a transfer whose length is not a multiple of 4. Read: pop the 64 × 32-bit RX FIFO. Bytes are packed little-endian (first byte on the wire in `[7:0]`). Reading an empty RX FIFO returns 0 and sets no error (§5.7 item 6) |
 | `0x0C` | `STA` | RO | `[0]` done, `[1]` busy, `[4]` RX full, `[5]` RX empty, `[6]` TX full, `[7]` TX empty, `[11:8]` FIFO error: `0010` = write to a full TX FIFO (`0001` is never set); cleared by `CCR[31]` |
-| `0x10` | `FCR` | RW | `[0]` = 1 flushes the RX FIFO, `[1]` = 1 flushes the TX FIFO (self-clearing, as in EK-2). Team extensions: `[2]` 4-byte address phase; `[4:3]` address phase `00` / `11` automatic (sent when the data phase is not `00`), `01` forced (e.g. SE), `10` skipped (e.g. RDSR, RES) — `qspi_master_axil.sv:53-58, 531-535` |
+| `0x10` | `FCR` | RW | `[0]` = 1 flushes the RX FIFO, `[1]` = 1 flushes the TX FIFO (self-clearing, as in EK-2). Team extensions: `[2]` 4-byte address phase; `[4:3]` address phase `00` / `11` automatic (sent when the data phase is not `00`), `01` forced (e.g. SE), `10` skipped (e.g. RDSR, RES). `[4:2]` are ignored while busy and set by every write while idle, so a flush must repeat the current `[4:2]` value to keep the 4-byte mode — `qspi_master_axil.sv:53-58, 531-535` |
 
 ### 5.7 Deviations from the Specification and Known Limitations
 
@@ -217,8 +226,8 @@ numbers in §13.8. "Specification" is `docs/2026_Çip_Tasarım_Yarışması_Şar
 | IRQ Vector | Source | Trigger | Acknowledged via |
 |---|---|---|---|
 | `irq_i[16]` | **Timer** | Auto-reload overflow | Timer `EVC` register |
-| `irq_i[17]` | **AI Accelerator** | `STATUS.DONE` rising edge (level-sensitive) | `CTRL.CLEAR_DONE` |
-| `irq_i[18]` | **UART_1 Stream DMA** | DMA transfer complete (`STRM_LEN` bytes landed) | one-cycle pulse, no acknowledge; the delivered firmware polls `STRM_STAT` and leaves `mie[18]` clear |
+| `irq_i[17]` | **AI Accelerator** | `STATUS.DONE` (level, high until cleared) | `CTRL.CLEAR_DONE` |
+| `irq_i[18]` | **UART_1 Stream DMA** | DMA transfer complete (`STRM_LEN` bytes landed); level, pending until cleared (`STRM_STAT[2]`) | `STRM_CTRL[2]` = 1, or a new `START`. The delivered demo firmware polls `STRM_STAT` and leaves `mie[18]` clear |
 
 > The IRQ vector is built in `soc_top.sv` as `{13'd0, strm_irq, ai_irq, timer_irq, 16'd0}` and routed to `CV32E40P.irq_i`. `mtvec_addr_i` is tied to `0x0001_0000` in `soc_top.sv`; `crt0.S` does **not** write `mtvec` at run time — it places the vector table at the start of instruction memory (slot 0 = exceptions, slot 16 = timer, slot 17 = AI, slot 18 = stream) and also provides a `mcause`-decoding dispatcher so the design works in both direct and vectored trap modes.
 
@@ -582,7 +591,7 @@ make test-all
 | `make regression` | 6-test regression: UART_TX_115200 + UART_TX_1M + UART_TX_9600 + Spike lockstep (minimal + deep) + QSPI_Flash |
 | `make uart-baud` | EK-2 multi-baud proof: 115200 → 1 Mbps → 9600 sweep in a single run |
 | `make uart-stp` | EK-2 stop-bit 1 / 1.5 / 2 verification (standalone `uart_axil` TB) |
-| `make uart-stream` | UART_1 DMA → AI SRAM, 5 scenarios (A–E) |
+| `make uart-stream` | UART_1 DMA → AI SRAM and UART_1 stop bits, 6 scenarios (A–F) |
 | `make boot` | Full QSPI boot flow (Boot ROM → flash → SRAM → user code) |
 | `make asic-sram-sim` | Same boot flow, but with the **delivered SRAM macro Verilog models** (`ASIC_SRAM_MACRO`) — DDK §1.3 functional-verification proof |
 | `make asic-top-sim` | Full-stack **functional** run of the ASIC top module on the **delivered RTL** (`soc_files.f` defines: `JTAG_DEBUG`, `FC1_FIX`, `I2C_SDA_SYNC`): DUT = `asic_top` + all **27 macro instances**; flash boot + conv layer bit-exact vs golden (FNV-1a checksum) **and** FC argmax == 2 ("yes") + result word (`+CHECK_ARGMAX`) — the proof that erratum FC-1 is fixed in the delivered RTL (negative control, 6 Sep 2026: the same run fails on RTL without `FC1_FIX`; `asic/README.md` §9.5) |
@@ -596,7 +605,7 @@ make test-all
 | `make soc-ai-irq` | SoC-level AI **interrupt** flow test (ISR) |
 | `make soc-perf` | HW vs SW speedup measurement (same SoC, same `mcycle`) |
 | `make arch-test` | Official `riscv-arch-test` ISA compliance with Spike signature compare (default `ARCH_EXT="I M C"`, 73 tests, §10.3) |
-| `make qspi-err` | QSPI FIFO overflow / flush / status error paths (25 checks) |
+| `make qspi-err` | QSPI FIFO overflow / flush / status error paths (32 checks) |
 | `make uvm` | UVM — 5 blocks (GPIO + Timer + UART_0 + I2C + AI accelerator), 10 tests in 20 seeded runs, directed + constrained-random (needs `z3`, §10.9) |
 | `make jtag-sim` | riscv-dbg JTAG subsystem on the delivered build (`soc_files.f`): pure-SV TAP bit-bang, 17 stages (IDCODE → DMI → halt → abstract/progbuf → step/trigger → ndmreset, then DMI back-pressure, `cmderr` paths, SBA tie-off, TAP corner cases, ISRAM write + `ebreak`, DM region) — no external tool; component 17 of `make test-all` |
 | `make jtag-bridge-sim` | `axi_dm_slave` unit TB with the real `dm_top`: arbitration, R/B channel hold, `w_strb`, reset with a request in flight — 6 scenarios + timing-contract SVA; component 18 of `make test-all` |
@@ -752,7 +761,7 @@ In the AI integration test alone, `414027` AXI-Lite transactions were validated 
 |---|---|---|
 | `make uart-baud` | One firmware sweeps **115200 → 1 Mbps → 9600** with `CPB` switched at run time (EK-2 multi-baud requirement); baud error +0.47 % / +4.17 % / +0.01 % at the 50 MHz simulation clock (at the ASIC's 27.0 MHz 1 Mbps is not reachable, §13.8); 56,651 protocol checks clean | **3 / 3 phases PASS** |
 | `make uart-stp` | Stop-bit **1 / 1.5 / 2** selectability — 4 `STP` settings measured start-to-start (frame lengths 4336 / 4552 / 4768 cycles), hardware-guaranteed extension | **4 / 4 PASS** |
-| `make uart-stream` | UART_1 DMA → AI SRAM, scenarios **A–E**: basic 16 B · partial-word `wstrb` · busy `SADR` latch · mid-transfer ABORT + restart · DMA-off passthrough | **5 / 5 PASS** |
+| `make uart-stream` | UART_1 DMA → AI SRAM, scenarios **A–F**: basic 16 B with pending interrupt and `STRM_CTRL[2]` clear · partial-word `wstrb` · busy `SADR` latch · mid-transfer ABORT + restart · DMA-off passthrough · UART_1 stop bits 1 / 1.5 / 2 | **6 / 6 PASS** |
 
 <p align="center">
   <img src="../images/uart_baud_testi1.jpeg" width="49%" alt="UART baud sweep — three phases">
@@ -770,7 +779,7 @@ In the AI integration test alone, `414027` AXI-Lite transactions were validated 
 | Test | What it proves | Verdict |
 |---|---|---|
 | `make qspi-modes` | All three data-phase widths (**x1 / x2 / x4**) with both **3-byte and 4-byte** addressing, T1–T6 incl. the upper-address-byte proof; **70,825** AXI-Lite transactions checked, 0 violations | **6 / 6 PASS** |
-| `make qspi-err` | Error / boundary family: TX-FIFO overflow flag, `CCR[31]` status clear, TX/RX flush, register read-back, write direction, command-only and x4-write paths | **25 / 25 PASS** |
+| `make qspi-err` | Error / boundary family: TX-FIFO overflow flag, `CCR[31]` status clear, TX/RX flush, register read-back, write direction, command-only and x4-write paths, partial last TX word, register writes while busy | **32 / 32 PASS** |
 | `qspi_rdpath_test` (in `make coverage`) | Read-direction family: multi-byte word packing (full words + 2 B / 3 B tails), dummy cycles, address-less commands (RDSR / RES), sector erase, 4-byte `READ4`, x2 / x4 reads, dual-PP write — strict `0xAA`-pattern checks on every x1 path | **11 / 11 cases PASS** |
 
 <p align="center">
@@ -2209,7 +2218,7 @@ All firmware tests live in `sw/tests/` and link against `sw/drivers/blogic_mcu.h
 | `uart_baud_sweep.c` | EK-2 multi-baud sweep (115200 / 1 Mbps / 9600) |
 | `uart_add_test.c` | UART RX-driven integer adder (FPGA calculator demo) |
 | `uart_stp_reg_test.c` | Stop-bit register semantics (+1 / +0.5 extension, read-back) |
-| `uart1_strm_test.c` | UART_1 stream DMA → AI SRAM + irq18 pulse |
+| `uart1_strm_test.c` | UART_1 stream DMA → AI SRAM + irq18 |
 | `gpio_led_test.c` | Walking-1 over `ODR` + `IDR` readback |
 | `hello_blink.c` / `led_only.c` | Minimal GPIO toggles |
 | `timer_irq_test.c` | Counting / auto-reload / prescaler / up-down / irq16 |
@@ -2219,7 +2228,7 @@ All firmware tests live in `sw/tests/` and link against `sw/drivers/blogic_mcu.h
 | `boot_flash_hello.c` | M3 flash-boot proof (R/A handshake over UART) |
 | `qspi_test.c` | Basic QSPI read (first byte 0xAA check) |
 | `qspi_modes_test.c` | x1 / x2 / x4 + 3B / 4B addressing |
-| `qspi_fifo_err_test.c` | FIFO overflow / flush / status-clear error paths (25 checks) |
+| `qspi_fifo_err_test.c` | FIFO overflow / flush / status-clear error paths, partial-word TX pop, `CCR`/`ADR` writes while busy (32 checks) |
 | `qspi_rdpath_test.c` | Read-direction coverage: multi-byte packing, dummy cycles, address-less commands (RDSR/RES), 4-byte address, x2/x4 reads, SE |
 | `qspi_debug.c` / `qspi_hw_debug.c` | QSPI bring-up debug aids |
 | `i2c_system_test.c` | I²C master against echo slave (block TB) |

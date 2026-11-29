@@ -155,8 +155,8 @@ module axi_sram_wrapper #(
     //
     // BEDELI: okuma gecikmesi +1 cevrim ve ar_ready bir cevrim bloke edildigi
     // icin okuma verimi 1/cevrim -> 1/2 cevrim. Bu yuzden VARSAYILAN KAPALI;
-    // yalnizca AI SRAM ornek(ler)inde acilir (soc_top.sv). Buyruk/veri SRAM'i
-    // acilirsa CPU'nun her getirmesi yavaslar - bilerek disarida birakildi.
+    // soc_top.sv'de AI SRAM ve veri SRAM orneklerinde acik, buyruk SRAM'inde
+    // kapali (acilirsa CPU'nun her getirmesi yavaslar).
     //
     // DIKKAT: r_data kaydirilirsa r_valid de AYNI miktarda kaydirilmali,
     // yoksa tuketici veriyi bir cevrim erken orneklerdi.

@@ -77,15 +77,19 @@ int main(void) {
     TIMER->ENA = 0U;
     TIMER->EVC = 1U;
 
-    // ---- Faz 3: asagi mod (0 -> FFFFFFFF -> ARE'de reload) ----
+    // ---- Faz 3: asagi mod (ARE -> 0, 0'da event + ARE'ye reload) ----
+    // Eski RTL'de asagi mod 0'dan sarip ARE'ye iniyordu (periyot 2^32 - ARE);
+    // ARE = 9 ile bu faz o RTL'de timeout verir.
     TIMER->PRE = 0U;
     TIMER->MOD = 0U;    // asagi
-    TIMER->ARE = 0xFFFFFFFFU;
-    TIMER->CLR = 1U;
+    TIMER->ARE = 9U;
+    TIMER->CLR = 1U;    // asagi modda CLR sayaci ARE'ye kurar
+    if (TIMER->CNT != 9U) { uart_puts(UART0, "[TIMER] FAIL: down mode CLR must load ARE\n"); ok = 0U; }
     TIMER->ENA = 1U;
-    if (wait_evn(1U) == 0U) { uart_puts(UART0, "[TIMER] FAIL: phase 3 timeout\n"); ok = 0U; }
-    else                    { uart_puts(UART0, "[TIMER] phase 3: down mode wrap - ok\n"); }
+    if (wait_evn(2U) == 0U) { uart_puts(UART0, "[TIMER] FAIL: phase 3 timeout (down mode period != ARE+1)\n"); ok = 0U; }
+    else                    { uart_puts(UART0, "[TIMER] phase 3: down mode, 2 reloads - ok\n"); }
     TIMER->ENA = 0U;
+    if (TIMER->CNT > 9U)  { uart_puts(UART0, "[TIMER] FAIL: down mode CNT left 0..ARE\n"); ok = 0U; }
     TIMER->EVC = 1U;
     TIMER->MOD = 1U;
 
