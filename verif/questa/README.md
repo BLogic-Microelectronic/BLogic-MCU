@@ -129,7 +129,7 @@ Flow details that matter for Questa (all measured on 10.7c, 6 September 2026):
 | `uart_hello_9600` | `regression` (UART 9600) | `questa_soc_tb` | `fw/uart_hello_9600` | `-DCPB_VAL=5208`, `+CPB=5208` |
 | `qspi_flash` | `regression` (QSPI) | `questa_soc_tb` | `fw/qspi_flash` | flash stub answers 0xAA after 32 clocks, as in `sim_main.cpp` |
 | `uart_baud_sweep` | `uart-baud` | `questa_soc_tb` | `fw/uart_baud_sweep` | three `BAUD-OK` phases, receiver CPB 434 -> 50 -> 5208 |
-| `qspi_fifo_err` | `qspi-err` | `questa_soc_tb` | `fw/qspi_fifo_err` | 32 checks, golden line from `golden.txt`, CPB 64 |
+| `qspi_fifo_err` | `qspi-err` | `questa_soc_tb` | `fw/qspi_fifo_err` | 37 checks, golden line from `golden.txt`, CPB 64 |
 | `ai_micro_speech` | `soc-ai` | `questa_soc_tb` | `fw/ai_micro_speech` | SoC-level inference, needs `ai_sram_init.hex` (bundled) |
 | `ai_irq` | `soc-ai-irq` | `questa_soc_tb` | `fw/ai_irq` | accelerator interrupt / ISR path |
 | `timer_irq` | `soc-timer` | `questa_soc_tb` | `fw/timer_irq` | timer peripheral + irq16 |
@@ -239,7 +239,7 @@ file, e.g. `set QUESTA_WAVE_EXTRA=/questa_soc_tb/dut/i_uart_0/*` before
 | `uart_hello_9600` | `result=PASS` | 57 s |
 | `qspi_flash` | `result=PASS` | 8 s |
 | `uart_baud_sweep` | `result=PASS` (3 `BAUD-OK` phases) | 21 s |
-| `qspi_fifo_err` | `result=PASS` (32 checks) | 49 s |
+| `qspi_fifo_err` | `result=PASS` (37 checks) | 49 s |
 | `timer_irq` | `result=PASS` | 41 s |
 | `ai_irq` | `result=PASS` | 80 s |
 | `uart1_strm` | `result=PASS` | 31 s |

@@ -92,7 +92,7 @@ SoC level (the `qspi_modes_tb` block TB covers most of them).
 | 350-365 | the whole SPI_DUMMY state | C | Any command with dummy cycles opens it |
 | 384-389, 400-401, 409-412 | multi-byte read packing (full/partial word push) | C | len>=7 read + len%4==2/3 tail tests |
 | 537, 584 | AXI write/read case default | C | Negative access to the reserved offset (0x14) |
-| 231 | RX underflow flag | A | The DR-read path only issues a pop when !rx_empty; the flag is unreachable from software (defensive code) |
+| 231 | RX underflow flag | A (until November 2026) | The DR-read path only issued a pop when !rx_empty, so the flag was unreachable. Since November 2026 the read path sets it through cmd_rx_under; qspi_fifo_err_test case 12 covers it |
 | 342, 404, 457 | addr_byte / partial-word / FSM defaults | A | Outer guards exclude these arms (consistent with the RTL comments) |
 
 **Closure path (the most valuable test):** a SoC page-write test running the
