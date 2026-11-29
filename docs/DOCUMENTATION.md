@@ -605,7 +605,7 @@ make test-all
 | `make soc-ai-irq` | SoC-level AI **interrupt** flow test (ISR) |
 | `make soc-perf` | HW vs SW speedup measurement (same SoC, same `mcycle`) |
 | `make arch-test` | Official `riscv-arch-test` ISA compliance with Spike signature compare (default `ARCH_EXT="I M C"`, 73 tests, §10.3) |
-| `make qspi-err` | QSPI FIFO overflow / flush / status error paths (25 checks) |
+| `make qspi-err` | QSPI FIFO overflow / flush / status error paths (32 checks) |
 | `make uvm` | UVM — 5 blocks (GPIO + Timer + UART_0 + I2C + AI accelerator), 10 tests in 20 seeded runs, directed + constrained-random (needs `z3`, §10.9) |
 | `make jtag-sim` | riscv-dbg JTAG subsystem on the delivered build (`soc_files.f`): pure-SV TAP bit-bang, 17 stages (IDCODE → DMI → halt → abstract/progbuf → step/trigger → ndmreset, then DMI back-pressure, `cmderr` paths, SBA tie-off, TAP corner cases, ISRAM write + `ebreak`, DM region) — no external tool; component 17 of `make test-all` |
 | `make jtag-bridge-sim` | `axi_dm_slave` unit TB with the real `dm_top`: arbitration, R/B channel hold, `w_strb`, reset with a request in flight — 6 scenarios + timing-contract SVA; component 18 of `make test-all` |
@@ -779,7 +779,7 @@ In the AI integration test alone, `414027` AXI-Lite transactions were validated 
 | Test | What it proves | Verdict |
 |---|---|---|
 | `make qspi-modes` | All three data-phase widths (**x1 / x2 / x4**) with both **3-byte and 4-byte** addressing, T1–T6 incl. the upper-address-byte proof; **70,825** AXI-Lite transactions checked, 0 violations | **6 / 6 PASS** |
-| `make qspi-err` | Error / boundary family: TX-FIFO overflow flag, `CCR[31]` status clear, TX/RX flush, register read-back, write direction, command-only and x4-write paths | **25 / 25 PASS** |
+| `make qspi-err` | Error / boundary family: TX-FIFO overflow flag, `CCR[31]` status clear, TX/RX flush, register read-back, write direction, command-only and x4-write paths, partial last TX word, register writes while busy | **32 / 32 PASS** |
 | `qspi_rdpath_test` (in `make coverage`) | Read-direction family: multi-byte word packing (full words + 2 B / 3 B tails), dummy cycles, address-less commands (RDSR / RES), sector erase, 4-byte `READ4`, x2 / x4 reads, dual-PP write — strict `0xAA`-pattern checks on every x1 path | **11 / 11 cases PASS** |
 
 <p align="center">
