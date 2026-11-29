@@ -63,6 +63,10 @@ q_def qspi_modes      top qspi_modes_tb      workdir verif/questa/fw/qspi_modes 
     files {verif/models/spi_flash_model.sv verif/tb/qspi_modes_tb.sv} \
     dut /qspi_modes_tb/dut
 
+# make i2c-master: i2c_master_axil block TB with a Fast-mode timing monitor
+q_def i2c_master      top i2c_master_tb      workdir . soc 0 \
+    files {rtl/peripherals/i2c_master_axil.sv verif/tb/i2c_master_tb.sv}
+
 # make i2c-sys: CPU -> AXI -> i2c_master + echo slave model
 q_def i2c_sys         top i2c_system_tb      workdir verif/questa/fw/i2c_sys \
     files {verif/models/i2c_slave_model.sv verif/tb/i2c_system_tb.sv} \

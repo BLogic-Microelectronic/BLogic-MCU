@@ -116,6 +116,7 @@ Flow details that matter for Questa (all measured on 10.7c, 6 September 2026):
 | `asic_sram_sim` | `asic-sram-sim` | `boot_flow_test_tb` | `fw/boot` | same boot on the delivered OpenRAM macro models (`ASIC_SRAM_MACRO`) |
 | `asic_top_sim` | `asic-top-sim` | `asic_top_boot_tb` | `fw/asic_top_sim` | `asic_top` + 27 macros, flash boot + AI inference, `CHECK_ARGMAX` |
 | `qspi_modes` | `qspi-modes` | `qspi_modes_tb` | `fw/qspi_modes` | x1 / x2 / x4 + 4-byte addressing |
+| `i2c_master` | `i2c-master` | `i2c_master_tb` | `.` | I2C master block, 6 transfer scenarios, Fast-mode timing monitor |
 | `i2c_sys` | `i2c-sys` | `i2c_system_tb` | `fw/i2c_sys` | CPU -> I2C master -> echo slave model |
 | `jtag_sim` | `jtag-sim` | `jtag_smoke_tb` | `fw/jtag_sim` | riscv-dbg TAP bit-banged from the testbench, 17 stages |
 | `jtag_bridge_sim` | `jtag-bridge-sim` | `axi_dm_slave_tb` | `.` | `axi_dm_slave` unit testbench with the real `dm_top` |
@@ -244,6 +245,7 @@ file, e.g. `set QUESTA_WAVE_EXTRA=/questa_soc_tb/dut/i_uart_0/*` before
 | `ai_irq` | `result=PASS` | 80 s |
 | `uart1_strm` | `result=PASS` | 31 s |
 | `ai_micro_speech` | `result=PASS` | 135 s |
+| `i2c_master` | `[I2C] PASS` | not measured |
 | `i2c_sys` | `*** TEST SUCCESS ***` | 6 s |
 | `qspi_modes` | `*** TEST SUCCESS ***` | 23 s |
 | `jtag_sim` | `*** TEST SUCCESS ***` (17/17) | 21 s |
