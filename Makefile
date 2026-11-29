@@ -28,7 +28,7 @@ ARCH_EXT ?= I M C
 # Ayri TB'leri coverage kosumuna dahil etmek icin: TBCOV=--coverage-line
 TBCOV ?=
 
-.PHONY: ai-arb soc-ai-strm demo-harness-sim demo-harness-dataset demo-harness-sim-dataset compile verilate sim regression boot ai soc-ai arch-test uvm test-all spike clean logs-clean help coverage lint asic-elab bootrom coverage-tb flash-image qspi-modes i2c-sys uart-baud uart-stp uart-stream ai-acc soc-perf soc-ai-irq soc-timer soc-strm ai-uart-load ai-uart-load-field uart-rx-bisect qspi-err boot-real asic-sram-sim asic-top-sim jtag-gates jtag-sim jtag-openocd-build jtag-openocd jtag-gdb jtag-board lint-fpga jtag-equiv jtag-bridge-sim jtag-cov questa-pack test-full
+.PHONY: i2c-master ai-arb soc-ai-strm demo-harness-sim demo-harness-dataset demo-harness-sim-dataset compile verilate sim regression boot ai soc-ai arch-test uvm test-all spike clean logs-clean help coverage lint asic-elab bootrom coverage-tb flash-image qspi-modes i2c-sys uart-baud uart-stp uart-stream ai-acc soc-perf soc-ai-irq soc-timer soc-strm ai-uart-load ai-uart-load-field uart-rx-bisect qspi-err boot-real asic-sram-sim asic-top-sim jtag-gates jtag-sim jtag-openocd-build jtag-openocd jtag-gdb jtag-board lint-fpga jtag-equiv jtag-bridge-sim jtag-cov questa-pack test-full
 
 compile:
 	$(MAKE) -f Makefile.verilator sw FW_SRC=$(FW_SRC)
@@ -748,6 +748,21 @@ qspi-modes:
 
 # I2C sistem testi: CPU -> AXI -> i2c_master + echo slave
 I2C_DIR = obj_dir_i2c_sys
+# I2C master blok TB: 6 transfer senaryosu + Fast-mode zamanlama monitoru
+I2CM_DIR = obj_dir_i2c_master
+i2c-master:
+	rm -rf $(I2CM_DIR)
+	verilator --binary $(TBCOV) --timing --top-module i2c_master_tb \
+	    -Mdir $(I2CM_DIR) -o i2c_master_sim \
+	    -Wno-fatal -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
+	    -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-MODDUP -Wno-PINMISSING -Wno-UNOPTFLAT \
+	    rtl/peripherals/i2c_master_axil.sv verif/tb/i2c_master_tb.sv
+	cd $(I2CM_DIR) && ./i2c_master_sim 2>&1 | tee i2c_master_run.log
+	@python3 scripts/test_report.py i2c-master $(I2CM_DIR) --log $(I2CM_DIR)/i2c_master_run.log || true
+	@grep -aq "\[I2C\] PASS" $(I2CM_DIR)/i2c_master_run.log \
+	    && echo "[I2C-MASTER] PASS: I2C master block, 6 transfer scenarios and Fast-mode timing (tLOW, tHIGH, 400 kHz, START/STOP) (log: $(I2CM_DIR)/i2c_master_run.log)" \
+	    || { echo "[I2C-MASTER] FAIL (log: $(I2CM_DIR)/i2c_master_run.log)"; exit 1; }
+
 i2c-sys:
 	rm -rf build
 	$(MAKE) -f Makefile.verilator sw FW_SRC=sw/tests/i2c_system_test.c
@@ -786,6 +801,7 @@ test-all:
 	q=PASS; $(MAKE) qspi-modes || { q=FAIL; overall=1; }; \
 	qe=PASS; $(MAKE) qspi-err || { qe=FAIL; overall=1; }; \
 	i2=PASS; $(MAKE) i2c-sys   || { i2=FAIL; overall=1; }; \
+	im=PASS; $(MAKE) i2c-master || { im=FAIL; overall=1; }; \
 	a=PASS; $(MAKE) ai         || { a=FAIL; overall=1; }; \
 	s=PASS; $(MAKE) soc-ai     || { s=FAIL; overall=1; }; \
 	p=PASS; $(MAKE) soc-perf   || { p=FAIL; overall=1; }; \
@@ -813,6 +829,7 @@ test-all:
 	echo "  qspi-modes       x1/x2/x4, 4-byte addresses            : $$q"; \
 	echo "  qspi-err         FIFO, flush and status errors         : $$qe"; \
 	echo "  i2c-sys          I2C write/read against a slave        : $$i2"; \
+	echo "  i2c-master       I2C block, Fast-mode SCL timing       : $$im"; \
 	echo "  ai               accelerator alone, 6 scenarios        : $$a"; \
 	echo "  soc-ai           inference from C, polling             : $$s"; \
 	echo "  soc-perf         accelerator vs software speed-up      : $$p"; \
@@ -934,6 +951,7 @@ help:
 	@printf '%s\n' '  make soc-strm            UART_1 stream in the SoC, with interrupt 18'
 	@printf '%s\n' '  make soc-timer           Timer count, reload, prescaler and interrupt 16'
 	@printf '%s\n' '  make i2c-sys             I2C master against an echo slave (write, read, NACK)'
+	@printf '%s\n' '  make i2c-master          I2C master block TB with a Fast-mode timing monitor'
 	@printf '%s\n' '  make qspi-modes          QSPI x1, x2 and x4 data phases and 4-byte addressing against a flash model'
 	@printf '%s\n' '  make qspi-err            QSPI FIFO overflow, flush and status error paths'
 	@printf '%s\n' '  make boot                Boot ROM loads a program from QSPI flash and runs it'

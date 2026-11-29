@@ -80,7 +80,7 @@ jobs:
             targets: boot boot-real qspi-modes qspi-err
           - name: I2C and timer
             id: periph
-            targets: i2c-sys soc-timer soc-strm
+            targets: i2c-sys i2c-master soc-timer soc-strm
           - name: AI accelerator
             id: ai
             targets: ai ai-arb soc-ai soc-ai-irq soc-ai-strm ai-uart-load

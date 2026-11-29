@@ -50,8 +50,25 @@ module i2c_master_axil #(
     localparam logic [4:0] ADDR_TDR = 5'h0C;
     localparam logic [4:0] ADDR_CFG = 5'h10;
 
-    // SCL ceyrek-periyot boleni (4 faz/bit)
-    localparam int unsigned QDIV = CLK_FREQ_HZ / (SCL_FREQ_HZ * 4);
+    // SCL faz bolenleri (4 faz/bit). Fazlar 0-1'de SCL dusuk, 2-3'te
+    // yuksek (START'ta dort faz da yuksek). Eskiden dort faz esitti:
+    // QDIV = 50 MHz / 1.6 MHz = 31 -> 124 clk = 403.2 kHz, tLOW = 1.24 us;
+    // ikisi de I2C Fast-mode sinirinin disindaydi (fSCL <= 400 kHz,
+    // tLOW >= 1.3 us; NXP UM10204 tablo 10). Simdi:
+    //   QLOW  = ceil(1.3 us * f_clk / 2)            -> tLOW  = 2*QLOW
+    //   QHIGH = max(ceil((PER - 2*QLOW) / 2), ceil(0.6 us * f_clk / 2))
+    //   PER   = ceil(f_clk / SCL_FREQ_HZ)           -> periyot >= 1/400 kHz
+    // 50 MHz: QLOW 33, QHIGH 30 -> 126 clk = 396.8 kHz, tLOW 1.32 us,
+    // tHIGH 1.20 us; tHD;STA 1.20 us, tSU;STO 0.60 us, tBUF >= 1.92 us.
+    localparam int unsigned TLOW_CLK  = (CLK_FREQ_HZ / 1000 * 13 + 9999) / 10000;  // ceil(1.3 us)
+    localparam int unsigned THIGH_CLK = (CLK_FREQ_HZ / 1000 *  6 + 9999) / 10000;  // ceil(0.6 us)
+    localparam int unsigned PER_CLK   = (CLK_FREQ_HZ + SCL_FREQ_HZ - 1) / SCL_FREQ_HZ;
+    localparam int unsigned QLOW      = (TLOW_CLK + 1) / 2;
+    localparam int unsigned QHIGH_P   = (PER_CLK > 2 * QLOW) ? (PER_CLK - 2 * QLOW + 1) / 2 : 1;
+    localparam int unsigned QHIGH_T   = (THIGH_CLK + 1) / 2;
+    localparam int unsigned QHIGH     = (QHIGH_P > QHIGH_T) ? QHIGH_P : QHIGH_T;
+    localparam int unsigned QMAX      = (QLOW > QHIGH) ? QLOW : QHIGH;
+    localparam int unsigned QW        = $clog2(QMAX + 1);
 
     // Yazmaclar
     logic [ 2:0] i2c_nby;    // 1..4 (yazimda kiskaclanir)
@@ -172,7 +189,7 @@ module i2c_master_axil #(
 
     i2c_state_e state;
 
-    logic [$clog2(QDIV)-1:0] q_cnt;
+    logic [QW-1:0] q_cnt;
     logic [1:0] phase;
     logic [2:0] bit_cnt;
     logic [1:0] data_idx;     // 0..3: aktif veri bayti
@@ -194,7 +211,8 @@ module i2c_master_axil #(
     // RX veri baytindan sonra master ACK/NACK surer
     wire ack_drv  = !addr_phase && is_read;
     wire last_byt = ({1'b0, data_idx} == (nby_lat - 3'd1));
-    wire tick     = (q_cnt == QDIV[$clog2(QDIV)-1:0] - 1'b1);
+    wire [QW-1:0] q_lim = (phase < 2'd2) ? QW'(QLOW) : QW'(QHIGH);
+    wire tick     = (q_cnt == q_lim - 1'b1);
 
     // TDR'den bayt sec (LSB once)
     function automatic logic [7:0] tdr_byte(input logic [31:0] w, input logic [1:0] idx);

@@ -193,6 +193,46 @@ module i2c_master_tb;
         end
     end
 
+    // I2C Fast-mode zamanlama monitoru (NXP UM10204 tablo 10), tum
+    // transferler boyunca her SCL cevrimi olculur; en kotu degerler sonda
+    // kontrol edilir. Birim: clk (20 ns).
+    localparam int unsigned T_LOW_MIN  = 65;    // tLOW    >= 1.3 us
+    localparam int unsigned T_HIGH_MIN = 30;    // tHIGH   >= 0.6 us
+    localparam int unsigned T_PER_MIN  = 125;   // fSCL    <= 400 kHz
+    localparam int unsigned T_PER_MAX  = 140;   // fSCL    >= ~357 kHz (yavaslamasin)
+    localparam int unsigned T_HDSTA    = 30;    // tHD;STA >= 0.6 us
+    localparam int unsigned T_SUSTO    = 30;    // tSU;STO >= 0.6 us
+    localparam int unsigned T_BUF      = 65;    // tBUF    >= 1.3 us
+    longint t_fall = -1, t_rise = -1, t_start = -1, t_stop = -1;
+    longint min_low = 1 << 30, min_high = 1 << 30, min_per = 1 << 30, max_per = 0;
+    longint min_hdsta = 1 << 30, min_susto = 1 << 30, min_buf = 1 << 30;
+    int unsigned n_cyc = 0;
+    always @(posedge clk) begin
+        if (scl_fall) begin
+            if (t_rise >= 0 && cyc - t_rise < min_high && t_start < t_rise) min_high <= cyc - t_rise;
+            if (t_start >= 0 && t_start > t_rise && cyc - t_start < min_hdsta) min_hdsta <= cyc - t_start;
+            t_fall <= cyc;
+        end
+        if (scl_rise) begin
+            if (t_fall >= 0 && cyc - t_fall < min_low) min_low <= cyc - t_fall;
+            // periyot: yalniz bir baytin bitleri arasinda (arada START/STOP yoksa)
+            if (t_rise >= 0 && t_fall > t_rise && t_stop < t_rise && t_start < t_rise) begin
+                if (cyc - t_rise < min_per) min_per <= cyc - t_rise;
+                if (cyc - t_rise > max_per) max_per <= cyc - t_rise;
+                n_cyc <= n_cyc + 1;
+            end
+            t_rise <= cyc;
+        end
+        if (start_c) begin
+            if (t_stop >= 0 && cyc - t_stop < min_buf) min_buf <= cyc - t_stop;
+            t_start <= cyc;
+        end
+        if (stop_c) begin
+            if (t_rise >= 0 && cyc - t_rise < min_susto) min_susto <= cyc - t_rise;
+            t_stop <= cyc;
+        end
+    end
+
     // AXI-Lite BFM görevleri
     int errors = 0;
 
@@ -306,9 +346,9 @@ module i2c_master_tb;
         check8(sl_rx_q[3], 8'hDD, "T2 slave byte 3");
         check32({28'd0, sl_rx_n}, 32'd4, "T2 slave byte count");
 
-        // T2b: SCL ~400 kHz (50MHz'de periyot = 4*31 = 124 clk)
-        if (scl_per < 110 || scl_per > 140) begin
-            $display("[FAIL] T2b SCL period %0d clk (expected 110 to 140)", scl_per);
+        // T2b: SCL ~400 kHz (50 MHz'de periyot 2 x 33 + 2 x 30 = 126 clk)
+        if (scl_per < 125 || scl_per > 140) begin
+            $display("[FAIL] T2b SCL period %0d clk (expected 125 to 140)", scl_per);
             errors++;
         end else begin
             $display("[ OK ] T2b SCL period %0d clk (about %0d kHz)",
@@ -352,6 +392,19 @@ module i2c_master_tb;
         axil_read(A_RDR, v);
         check32(v, 32'h00000044, "T6 chained RX data");
         axil_write(A_CFG, 32'h0);
+
+        // T7: Fast-mode zamanlamasi (T1-T6 boyunca olculen en kotu degerler)
+        begin
+            bit tok;
+            tok = (n_cyc > 50) && (min_low >= T_LOW_MIN) && (min_high >= T_HIGH_MIN) &&
+                  (min_per >= T_PER_MIN) && (max_per <= T_PER_MAX) &&
+                  (min_hdsta >= T_HDSTA) && (min_susto >= T_SUSTO) && (min_buf >= T_BUF);
+            $display("[%s] T7 Fast-mode timing over %0d SCL cycles: tLOW min %0d clk (>= %0d), tHIGH min %0d (>= %0d), period %0d..%0d (>= %0d, <= %0d; %0d kHz at the shortest period), tHD;STA min %0d (>= %0d), tSU;STO min %0d (>= %0d), tBUF min %0d (>= %0d)",
+                     tok ? " OK " : "FAIL", n_cyc, min_low, T_LOW_MIN, min_high, T_HIGH_MIN,
+                     min_per, max_per, T_PER_MIN, T_PER_MAX, 50_000 / min_per,
+                     min_hdsta, T_HDSTA, min_susto, T_SUSTO, min_buf, T_BUF);
+            if (!tok) errors++;
+        end
 
         // Sonuç
         repeat (10) @(posedge clk);

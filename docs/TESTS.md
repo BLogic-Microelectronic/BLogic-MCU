@@ -292,6 +292,27 @@ Design files: `rtl/soc_top.sv and the full SoC file list soc_files.f`, `rtl/peri
 
 Log: `obj_dir_qspi_modes/modes_run.log`
 
+### i2c-master: I2C master block and Fast-mode timing
+
+Proves the I2C master on its own: register semantics, multi-byte transmit and receive, NACK handling and TX priority, and that every SCL cycle it generates meets the I2C Fast-mode timing limits (400 kHz at most, tLOW at least 1.3 us, tHIGH at least 0.6 us) together with the START and STOP setup and hold times.
+
+Run: make i2c-master
+
+Checks:
+
+- The testbench is the AXI-Lite master of i2c_master_axil at 50 MHz and models a slave at 7-bit address 0x42 on an open-drain SDA line; it records every byte the slave receives and answers reads with 0x11, 0x22, 0x33, 0x44.
+- T1: NBY reads back 1 after writing 0 and 4 after writing 25.
+- T2: a 4-byte TX of 0xDDCCBBAA reaches the slave as AA, BB, CC, DD (LSB first) with no NACK; T2b: the SCL period between the second and third rising edges is 125 to 140 clocks.
+- T3: a 4-byte RX returns RDR = 0x44332211; T4: a 1-byte TX of 0x5A; T5: an unmatched address sets TXDONE and the NACK flag, and CFG = 0 clears the status; T6: with TX and RX enabled together TX runs first (0x77), then the chained RX returns 0x44.
+- T7: a monitor measures every SCL cycle of T1 to T6: the shortest low time must be at least 65 clocks (1.3 us), the shortest high time at least 30 (0.6 us), every period inside a byte 125 to 140 clocks (at most 400 kHz), tHD;STA and tSU;STO at least 30 clocks and the bus free time between STOP and START at least 65 clocks; more than 50 SCL cycles must have been measured.
+- Pass: the testbench prints [I2C] PASS only with 0 errors; a 10 ms watchdog fails the run.
+
+Test files: `verif/tb/i2c_master_tb.sv`
+
+Design files: `rtl/peripherals/i2c_master_axil.sv`
+
+Log: `obj_dir_i2c_master/i2c_master_run.log`
+
 ### i2c-sys: I2C master system test
 
 Proves that the CPU can drive the I2C master through the AXI path to write and read an external slave, that register limits and mid-transfer latching behave as specified, and that a missing slave is reported as NACK.
