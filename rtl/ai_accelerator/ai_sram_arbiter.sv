@@ -5,7 +5,7 @@
 
 // ============================================
 // Ostim BLogic Mikroelektronik
-// ai_sram_arbiter.sv  -  AI SRAM 3:1 AXI4 mux
+// ai_sram_arbiter.sv  -  AI SRAM 3:1 AXI4 hakem (islem sonunda sahip degisimi)
 // ============================================
 `timescale 1ns / 1ps
 
@@ -71,14 +71,69 @@ module ai_sram_arbiter (
     AXI_BUS.Master sram
 );
 
-    // clk/rst kullanılmıyor ama bağlı tutuluyor
-    logic unused;
-    assign unused = clk_i & rst_ni;
+    // ------------------------------------------------------------
+    // Sahiplik: kayitli owner_q, yalniz SRAM bostayken degisir
+    // ------------------------------------------------------------
+    // Eskiden sahip ai_active / strm_active seviyelerinden kombinasyonel
+    // seciliyordu. Stream DMA yazma yaniti (B) beklerken AI START gelirse
+    // B accelerator'a gidiyor, SRAM wrapper b_valid dusmedigi icin yeni
+    // yazma kabul etmiyor ve accelerator ilk write-back'te kilitleniyordu
+    // (DOCUMENTATION.md 5.7 madde 12).
+    //
+    // Simdi:
+    // * Isteyen (want) : AI ve stream ayni anda aktifse stream'in bekleyen
+    //   yazmasi (strm_awvalid) oncelikli, yoksa AI; ikisi de aktif degilse
+    //   CPU. CPU, AI ya da stream aktifken eskisi gibi bekler.
+    // * want != owner_q iken mevcut sahibin YENI adres el sikismalari
+    //   kesilir (drain), ucustaki yazma (AW..B) ve okuma (AR..R last)
+    //   sayaclari sifira inince owner_q = want olur. Yanitlar her zaman
+    //   istegi yapan sahibe gider.
+    // * Kesilen valid'in SRAM tarafinda el sikismadan dusmesi
+    //   axi_sram_wrapper icin zararsizdir: ready'leri valid'e bagli degil
+    //   ve el sikisma olmadan durum tutmaz. Master tarafinda valid yuksek
+    //   kalir (AXI uyumlu), ready sahiplik geri gelince verilir.
+    // * Stream onceligi: DMA 4 baytta bir tek yazma yapar; AI'nin araya
+    //   girmesi en fazla birkac cevrim surer, boylece AI calisirken de
+    //   stream'in tek-word kuyrugu tasmaz.
+    typedef enum logic [1:0] { OWN_CPU = 2'd0, OWN_AI = 2'd1, OWN_STRM = 2'd2 } own_t;
 
-    // sahiplik bayrakları
-    wire own_cpu  = !ai_active && !strm_active;
-    wire own_strm = !ai_active &&  strm_active;
-    wire own_ai   =  ai_active;
+    own_t owner_q, want;
+    always_comb begin
+        if (strm_active && (strm_awvalid || !ai_active)) want = OWN_STRM;
+        else if (ai_active)                              want = OWN_AI;
+        else                                             want = OWN_CPU;
+    end
+
+    wire drain = (want != owner_q);
+
+    wire own_cpu  = (owner_q == OWN_CPU);
+    wire own_strm = (owner_q == OWN_STRM);
+    wire own_ai   = (owner_q == OWN_AI);
+
+    // Ucustaki islem sayaclari (SRAM tarafi el sikismalari)
+    logic [1:0] wr_out, rd_out;
+    wire aw_hs = sram.aw_valid && sram.aw_ready;
+    wire b_hs  = sram.b_valid  && sram.b_ready;
+    wire ar_hs = sram.ar_valid && sram.ar_ready;
+    wire r_hs  = sram.r_valid  && sram.r_ready && sram.r_last;
+
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+        if (!rst_ni) begin
+            owner_q <= OWN_CPU;
+            wr_out  <= 2'd0;
+            rd_out  <= 2'd0;
+        end else begin
+            wr_out <= wr_out + {1'b0, aw_hs} - {1'b0, b_hs};
+            rd_out <= rd_out + {1'b0, ar_hs} - {1'b0, r_hs};
+            if (drain && (wr_out == 2'd0) && (rd_out == 2'd0) && !aw_hs && !ar_hs)
+                owner_q <= want;
+        end
+    end
+
+    // Yeni istek kapisi: sahip ve drain yok
+    wire go_cpu  = own_cpu  && !drain;
+    wire go_ai   = own_ai   && !drain;
+    wire go_strm = own_strm && !drain;
 
     // AW kanalı
     assign sram.aw_id     = own_ai ? ai_awid    : own_strm ? strm_awid    : cpu.aw_id;
@@ -93,22 +148,23 @@ module ai_sram_arbiter (
     assign sram.aw_region = own_cpu ? cpu.aw_region : 4'b0000;
     assign sram.aw_atop   = own_cpu ? cpu.aw_atop   : 6'b000000;
     assign sram.aw_user   = own_cpu ? cpu.aw_user   : 1'b0;
-    assign sram.aw_valid  = own_ai ? ai_awvalid : own_strm ? strm_awvalid : cpu.aw_valid;
+    assign sram.aw_valid  = go_ai ? ai_awvalid : go_strm ? strm_awvalid : go_cpu ? cpu.aw_valid : 1'b0;
 
-    assign cpu.aw_ready   = own_cpu  && sram.aw_ready;
-    assign ai_awready     = own_ai   && sram.aw_ready;
-    assign strm_awready   = own_strm && sram.aw_ready;
+    assign cpu.aw_ready   = go_cpu  && sram.aw_ready;
+    assign ai_awready     = go_ai   && sram.aw_ready;
+    assign strm_awready   = go_strm && sram.aw_ready;
 
     // W kanalı
     assign sram.w_data    = own_ai ? ai_wdata : own_strm ? strm_wdata : cpu.w_data;
     assign sram.w_strb    = own_ai ? ai_wstrb : own_strm ? strm_wstrb : cpu.w_strb;
     assign sram.w_last    = own_ai ? ai_wlast : own_strm ? strm_wlast : cpu.w_last;
     assign sram.w_user    = own_cpu ? cpu.w_user : 1'b0;
-    assign sram.w_valid   = own_ai ? ai_wvalid : own_strm ? strm_wvalid : cpu.w_valid;
+    // W, AW ile ayni cevrimde gider (wrapper yalniz AW+W birlikteyken yazar)
+    assign sram.w_valid   = go_ai ? ai_wvalid : go_strm ? strm_wvalid : go_cpu ? cpu.w_valid : 1'b0;
 
-    assign cpu.w_ready    = own_cpu  && sram.w_ready;
-    assign ai_wready      = own_ai   && sram.w_ready;
-    assign strm_wready    = own_strm && sram.w_ready;
+    assign cpu.w_ready    = go_cpu  && sram.w_ready;
+    assign ai_wready      = go_ai   && sram.w_ready;
+    assign strm_wready    = go_strm && sram.w_ready;
 
     // B kanalı
     assign cpu.b_id       = sram.b_id;
@@ -139,10 +195,10 @@ module ai_sram_arbiter (
     assign sram.ar_region = own_ai ? 4'b0000   : cpu.ar_region;
     assign sram.ar_user   = own_ai ? 1'b0      : cpu.ar_user;
     // stream sahipken CPU okuması bloklanır
-    assign sram.ar_valid  = own_ai ? ai_arvalid : (own_cpu ? cpu.ar_valid : 1'b0);
+    assign sram.ar_valid  = go_ai ? ai_arvalid : (go_cpu ? cpu.ar_valid : 1'b0);
 
-    assign cpu.ar_ready   = own_cpu && sram.ar_ready;
-    assign ai_arready     = own_ai  && sram.ar_ready;
+    assign cpu.ar_ready   = go_cpu && sram.ar_ready;
+    assign ai_arready     = go_ai  && sram.ar_ready;
 
     // R kanalı
     assign cpu.r_id       = sram.r_id;

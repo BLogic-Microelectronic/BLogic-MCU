@@ -89,6 +89,14 @@ q_def uart_stp        top uart_stp_tb        workdir . soc 0 \
            verif/sva/tb_log_pkg.sv verif/tb/uart_stp_tb.sv verif/sva/uart_func_cov.sv} \
     wave uart_stp
 
+# make ai-arb: AI SRAM arbiter + SRAM wrapper, CPU / AI / stream masters from the testbench
+q_def ai_arb          top ai_sram_arb_tb     workdir . soc 0 \
+    incdirs {rtl/bus/axi/include} \
+    files {rtl/bus/axi/src/axi_pkg.sv rtl/bus/axi/src/axi_intf.sv
+           rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv rtl/ai_accelerator/ai_sram_arbiter.sv
+           verif/tb/ai_sram_arb_tb.sv} \
+    wave ai_arb
+
 # make uart-hispeed: UART_0 divider, 115200 baud to 6.25 Mbps
 q_def uart_hispeed    top uart_hispeed_tb    workdir . soc 0 \
     files {rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx_core.sv rtl/peripherals/uart_rx_core.sv
