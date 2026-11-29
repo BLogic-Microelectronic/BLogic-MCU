@@ -128,13 +128,30 @@ The design has been verified through Verilator-based directed and randomized sim
 
 | Offset | Name | Access | Description |
 |---|---|---|---|
-| `0x00` | `CPB` | RW | Clock-per-bit = f_clk / baud; reset value 434 (115,200 baud at 50 MHz, `uart_axil.sv:92`). The UART core uses `CPB[18:3]` as its prescaler, so the bit time is rounded down to a multiple of 8 clocks (`uart_axil.sv:261`, `uart_tx.v:91`). At the 50 MHz FPGA clock: `434 → 432 → 115,741 baud` (+0.5 %), `217 → 216 → 231,481` (+0.5 %), `5208 → 9600`, `50 → 48 → 1,041,667` (+4.2 %, at the edge of the 8N1 tolerance — 115200 / 230400 are the rates used on the board). At the ASIC's verified 27.0 MHz the same rounding leaves no setting within tolerance of 1 Mbps — §13.8 |
+| `0x00` | `CPB` | RW | Clock-per-bit: every bit lasts exactly `CPB` clocks, so baud = f_clk / `CPB` as in EK-2 (`uart_tx_core.sv`, `uart_rx_core.sv`). Reset value 434 (115,207 baud at 50 MHz). Values below 8 run at 8 (6.25 Mbps at 50 MHz, the fastest setting); values above 2^20 − 1 saturate. Until November 2026 the bit time was rounded down to a multiple of 8 clocks (`434 → 432`, `50 → 48` = +4.2 %); see the rate table below |
 | `0x04` | `STP` | RW | Stop bit count: `0 = 1`, `1 = 1.5`, `2` or `3 = 2`, on both UARTs (`uart_axil.sv`, `uart_stream_axil.sv`) |
 | `0x08` | `RDR` | RO | Head of the 16-byte RX FIFO; reading does not pop. When the FIFO is empty it keeps showing the last byte popped (0 after reset) |
 | `0x0C` | `TDR` | RW | Write: push into the 16-byte TX FIFO; the transmitter sends queued bytes back to back. A write to a full FIFO is dropped and sets `FSTA[4]`. Read: last byte written |
 | `0x10` | `CFG` | RW | bit 0 = TX enable flag: set by software, cleared by hardware when TX_DONE is set; it does **not** start a transmission — the `TDR` write does, a deviation from EK-2, §5.7 item 1 (the driver macro keeps the old name `UART_CFG_TX_START`). bit 1 = RX_READY = RX FIFO not empty; writing 0 to it pops the head byte (the EK-2 "clear the flag" step, so the specification's read sequence works unchanged). bit 2 = TX_DONE: set by hardware when a frame (including its stop bits) ends and the TX FIFO is empty, cleared by writing 0 to the bit |
-| `0x28` | `FSTA` | RO | FIFO status: `[0]` TX empty, `[1]` TX full, `[2]` RX empty, `[3]` RX full, `[4]` TX overflow (write to a full TX FIFO, sticky), `[5]` RX overrun (byte received with the RX FIFO full and dropped, sticky), `[6]` TX busy (a frame or a stop-bit extension is on the line), `[12:8]` TX level, `[20:16]` RX level. Reset value `0x0000_0005` |
-| `0x2C` | `FCTL` | WO | FIFO control, reads 0: `[0]` flush the TX FIFO (a frame already on the line completes), `[1]` flush the RX FIFO, `[2]` clear `FSTA[5:4]`, `[3]` pop the RX head byte without touching `CFG` |
+| `0x28` | `FSTA` | RO | FIFO status: `[0]` TX empty, `[1]` TX full, `[2]` RX empty, `[3]` RX full, `[4]` TX overflow (write to a full TX FIFO, sticky), `[5]` RX overrun (byte received with the RX FIFO full and dropped, sticky), `[6]` TX busy (a frame or a stop-bit extension is on the line), `[7]` RX framing error (stop bit received as 0, byte dropped, sticky), `[12:8]` TX level, `[20:16]` RX level. Reset value `0x0000_0005` |
+| `0x2C` | `FCTL` | WO | FIFO control, reads 0: `[0]` flush the TX FIFO (a frame already on the line completes), `[1]` flush the RX FIFO, `[2]` clear `FSTA[7:4]`, `[3]` pop the RX head byte without touching `CFG` |
+
+**Baud rates.** `CPB = round(f_clk / baud)`; the driver macro `UART_CPB_FOR(f_clk, baud)` computes it. Error is the rate difference against the nominal baud; 8N1 tolerates roughly ±4 % in total between the two ends, and the receiver here accepts about ±(0.5 − 1/`CPB`) / 9.5 (±3.9 % at `CPB` 8, close to ±5 % for large `CPB`).
+
+| Baud | `CPB` @ 50 MHz | Error | `CPB` @ 27.0 MHz (ASIC) | Error |
+|---|---|---|---|---|
+| 9,600 | 5208 | +0.01 % | 2813 | −0.02 % |
+| 115,200 | 434 | +0.01 % | 234 | +0.16 % |
+| 230,400 | 217 | +0.01 % | 117 | +0.16 % |
+| 460,800 | 109 | −0.45 % | 59 | −0.69 % |
+| 921,600 | 54 | +0.47 % | 29 | +1.02 % |
+| 1,000,000 (EK-2) | 50 | 0 | 27 | 0 |
+| 1,500,000 | 33 | +1.01 % | 18 | 0 |
+| 2,000,000 | 25 | 0 | 13 / 14 | +3.8 % / −3.6 % |
+| 3,000,000 | 17 | −1.96 % | 9 | 0 |
+| 6,250,000 (`CPB` = 8, maximum) | 8 | — | 8 → 3,375,000 | — |
+
+What is proven where: every row at 50 MHz from `CPB` 434 down to 8 is simulated, TX and RX, with the sender's clock off by −2 / 0 / +2 % (`make uart-hispeed`), and the SoC prints at 2 Mbps, 2.94 Mbps and 6.25 Mbps (`make uart-baud-fast`). On the Genesys 2 board only 115,200 and 230,400 baud have been used so far, with the old divider. The board's USB-UART bridge (FT232R) tops out at 3 Mbaud and makes 3 M, 2 M, 1.5 M and 1 M exactly, so 2 Mbps (`CPB` 25, 0 % on both sides) is the fastest rate that should work on the board without error budget; 3 Mbaud (`CPB` 17, −1.96 %) is inside the tolerance but not yet tried. The USB-TTL adapter on Pmod JA has its own limit (921,600 to 3 Mbaud depending on the chip). The ASIC figures are computed, not measured.
 
 Both UARTs share the FIFO logic (`uart_fifo.sv`, depth set by the `FIFO_DEPTH` parameter, default 16). While the UART_1 stream DMA is busy, received bytes go to the DMA and do not enter the RX FIFO. The driver keeps the EK-2 single-byte calls (`uart_putc`, `uart_getc`) and adds FIFO calls: `uart_write` / `uart_write_str` wait only for space in the TX FIFO, `uart_tx_flush` waits until the last frame has left the line (call it before changing `CPB` or `STP`), `uart_read` pops through `FCTL[3]`, and `uart_rx_count` returns the RX level (`sw/drivers/blogic_mcu.h`).
 
@@ -211,7 +228,7 @@ numbers in §13.8. "Specification" is `docs/2026_Çip_Tasarım_Yarışması_Şar
 | # | Item | Specification | Delivered behaviour (source) | Consequence / handling |
 |---|---|---|---|---|
 | 1 | UART transmit trigger (UART_0 and UART_1) | EK-2 `UART_TDR` / `UART_CFG[0]`: the `TDR` byte is sent while `CFG[0]` is 1 | A `TDR` write starts the frame (`uart_axil.sv:250`, `uart_stream_axil.sv:228`). `CFG[0]` is a flag — set by software, cleared by hardware at the end of the frame (`uart_axil.sv:193-196`) — that the transmitter never reads. A `TDR` write is queued in the 16-byte TX FIFO and sent when the line is free, after the stop bits of the previous frame | Writing `CFG[0]` = 1 alone sends nothing; since a `CFG` write with bit 2 = 0 also clears `TX_DONE`, a driver that expects `CFG[0]` = 1 to (re)send the byte already in `TDR` and then polls `TX_DONE` waits forever. Correct sequence: write `TDR` (several bytes may be queued), then wait for `TX_DONE` (`uart_putc`, or `uart_write` + `uart_tx_flush`, `blogic_mcu.h`) |
-| 2 | UART bit-rate divider | EK-2 `UART_CPB`: baud = f_clk / `UART_CPB` | baud = f_clk / (8 × ⌊CPB / 8⌋) (`uart_axil.sv:261`, `uart_stream_axil.sv:392`, `uart_tx.v:91`) | 1 Mbps at +4.2 % on the 50 MHz FPGA (§5.1); not reachable at the ASIC's 27.0 MHz (§13.8). 115,200 and 9,600 baud stay within 1.1 % at both clocks with a firmware-chosen `CPB`, so "at least two rates" holds |
+| 2 | UART bit-rate divider | EK-2 `UART_CPB`: baud = f_clk / `UART_CPB` | **Resolved (November 2026)**: each bit lasts exactly `CPB` clocks (`uart_tx_core.sv`, `uart_rx_core.sv`); `CPB` < 8 runs at 8. Before, the bit time was 8 × ⌊CPB / 8⌋ clocks | 1 Mbps is exact at 50 MHz (`CPB` 50) and at 27.0 MHz (`CPB` 27), rate table in §5.1. The ASIC and FPGA results in the repository were built with the old divider and must be re-run |
 | 3 | I²C SCL | EK-2 I2C Master: SCL at a fixed 400 kHz | Divider fixed at synthesis for 50 MHz (§5.4): 403.2 kHz at 50 MHz (+0.8 %; tLOW 1.24 µs, just under the 1.3 µs Fast-mode minimum of the I²C-bus specification, NXP UM10204), ≈218 kHz at the ASIC's 27.0 MHz. SCL push-pull, no clock stretching (`i2c_master_axil.sv:36`, `fpga_top.sv:135`) | The FPGA meets 400 kHz within 0.8 %; the ASIC at its verified clock does not (400 kHz would need a 49.6 MHz clock). A runtime divider, or the constant computed for the verified clock, is an RTL change |
 | 4 | Timer prescaler | EK-2 `TIM_PRE`: PRE = 0 → every clock, PRE = 1 → every 2nd clock, PRE = 0xFFFFFFFF → once per second | The counter advances every PRE + 1 clocks (`timer_axil.sv:82`), following the first two examples | The three examples cannot all hold at one clock: PRE = 0xFFFFFFFF gives 2³² clocks = 85.9 s at 50 MHz (158.9 s at 37 ns). 1 Hz is PRE = f_clk − 1 (49,999,999 at 50 MHz; 27,027,026 at 37 ns) |
 | 5 | QSPI SCLK prescaler | EK-2 `QSPI_CCR[30:25]`: PRE = 0 → SCLK = f_clk, PRE = 1 → f_clk / 2, i.e. f_clk / (PRE + 1) | SCLK = f_clk / (2 × (PRE + 1)) (`qspi_master_axil.sv:107, 246-248`): half the specified rate for every PRE | An SCLK equal to the system clock cannot come from this register-toggled output; for PRE ≥ 1 the halving is a design choice. The boot loader uses PRE = 4: 5 MHz at 50 MHz, 2.7 MHz at 27.0 MHz (`bootloader.S:32`) |
@@ -219,7 +236,7 @@ numbers in §13.8. "Specification" is `docs/2026_Çip_Tasarım_Yarışması_Şar
 | 7 | QSPI flash part and command set | EK-2 QSPI: reference part MT25QL256ABA8E12 with 17 commands to support; any other part must be stated in the reports and the presentation | The board flash is a Spansion **S25FL256S** (`rtl/fpga/flash_firmware.tcl:29-30`, §12.3). The instruction byte is a software field (`CCR[7:0]`), so any command can be issued. Against a responding flash model (`verif/models/spi_flash_model.sv:57-66`) only READ 0x03, DOR 0x3B, QOR 0x6B and 4-byte READ 0x13 are verified, plus READ in the board boot. RDSR1 0x05, RES 0xAB, SE 0xD8, WRR 0x01, WREN 0x06 and an x2 write are issued in SoC tests against a constant-pattern stub (`verif/tb/sim_main.cpp:316-345`), i.e. controller-side sequencing only | Never issued by any test (S25FL256S opcodes): PP 0x02, QPP 0x32, READ_ID 0x90, RDID 0x9F, RDSR2 0x07, RDCR 0x35, WRDI 0x04, CLSR 0x30, RESET 0xF0. The x1 / x4 write data paths are exercised with other opcodes in `make qspi-err` |
 | 8 | Softmax layer | EK-1: a Softmax layer normalises the four FC scores into probabilities | Not implemented in hardware. The class is the argmax of the FC logits (`ai_accelerator.sv:872-877`); only that INT32 is written to `OUT_ADDR` (`:882-884`) and to `STATUS[7:4]`; the logits stay in `fc_out_mem` (`:218`) | Softmax is monotonic, so the class decision — the EK-1 accuracy criterion — equals TFLite's (argmax agreement 1000/1000, §11.4); rationale as in the DTR. No probability vector is produced, and software cannot compute one because the logits are not exposed |
 | 9 | Result printing in the AI ISR | §4.2.2.2 (example design flow): the ISR reads the result and prints it over UART before returning to normal operation | The delivered demo firmware's ISR only reads `STATUS` and clears `DONE` (`sw/demo/demo_main.c:117-122`); the main loop prints the result as soon as the ISR has run (`demo_main.c:329-339`) | Keeping the ISR short lets the main loop keep draining UART_1's single-byte receive register while it prints (§12.6). The interrupt path itself is tested by `make soc-ai-irq` (§11.4) |
-| 10 | UART receive path | — (not specified) | `uart_rxd_i` / `uart1_rxd_i` reach the receiver FSM through one flop (`rxd_reg`, `uart_rx.v:94`), which feeds the start-bit logic directly (`uart_rx.v:129-134`); GPIO inputs and I²C SDA have 2-FF synchronisers (`gpio_axil.sv:44-51`, `soc_top.sv:469-476`). The core's `frame_error` / `overrun_error` outputs are unconnected (`uart_axil.sv:272-273`, `uart_stream_axil.sv:403-404`) | A metastable sample is not filtered; no receive error was seen in the board runs (2,000 / 2,000 jury-tool vectors over UART_1, §12.6). A byte with a framing error is dropped without any flag (`uart_rx.v:117-125`); received bytes are kept in a 16-byte RX FIFO; a byte that arrives while it is full is dropped and sets the sticky `FSTA[5]` (EK-2 defines a single-byte `RDR`) |
+| 10 | UART receive path | — (not specified) | Since November 2026 `uart_rxd_i` / `uart1_rxd_i` pass a 2-FF synchroniser in `uart_rx_core.sv`, like the GPIO inputs and I²C SDA; the start bit is re-checked half a bit after the falling edge, so a shorter low pulse is ignored. One sample per bit, at mid-bit, no majority vote | A byte whose stop bit is 0 is dropped and sets the sticky `FSTA[7]`; received bytes are kept in a 16-byte RX FIFO, and a byte that arrives while it is full is dropped and sets the sticky `FSTA[5]` (EK-2 defines a single-byte `RDR`). No receive error was seen in the board runs with the old receiver (2,000 / 2,000 jury-tool vectors over UART_1, §12.6) |
 | 11 | Address decoding and bus errors | — | Data port: every address that is not a peripheral (`[31:28]` = 4), an ISRAM write, the AI SRAM or the DM window goes to the Data SRAM, indexed by `[12:2]` (`soc_axi_interconnect.sv:196-203, 304, 444`) — a store to `0x0000_0000` overwrites DSRAM word `0x0002_0000` with an OKAY response. Instruction port: `[19:16]` = 0 → boot ROM, anything else → ISRAM (`:43, 111`). Peripherals: only `[11:8]` is decoded (`periph_decoder.sv:80-81`), so `0x4000_1000` aliases UART_0; slots 7-F answer DECERR / `0xDEADBEEF` (`:195, 220, 228`). AI SRAM: `0x0003_7800`-`0x0003_7FFF` lies past the 30 KB array (reads undefined, writes dropped; `sram_macro_bank.sv:65-67, 84`), `0x0003_8000`-`0x0003_FFFF` aliases `0x0003_0000` | No error reaches the core: `obi_to_axi.sv:206-222` ignores `b_resp` / `r_resp`, and the CV32E40P's OBI ports have no bus-error input (the instruction-side one is tied off, `cv32e40p_core.sv:454`). A wild pointer corrupts memory silently instead of trapping. The DM-window aliases are in §10.10 |
 | 12 | AI SRAM ownership | — | The arbiter switches the owner combinationally on the accelerator and stream busy levels, with no lock for a transaction in flight (`ai_sram_arbiter.sv:74-76, 112-122`; `soc_top.sv:610-611`); `CTRL.START` is not gated by the stream (`ai_accelerator.sv:939`). The CPU's own AI SRAM accesses stall while either master owns it | If START is written while the stream DMA waits for a write response, that response goes to the accelerator, the SRAM wrapper refuses further writes (`rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv:80`) and the accelerator stalls at its first write-back — recovery only by reset; stream bytes arriving meanwhile overwrite the DMA's one-word queue (`uart_stream_axil.sv:342-346`). Rule in §5.5. The delivered demo firmware never starts the stream DMA (it polls UART_1, §12.6) |
 
@@ -254,7 +271,9 @@ numbers in §13.8. "Specification" is `docs/2026_Çip_Tasarım_Yarışması_Şar
 │   ├── peripherals/
 │   │   ├── uart_axil.sv                  # UART_0 (general)
 │   │   ├── uart_stream_axil.sv           # UART_1 + DMA → AI SRAM
-│   │   ├── uart_tx.v / uart_rx.v / uart.v
+│   │   ├── uart_tx_core.sv / uart_rx_core.sv  # bit = CPB clocks (used since Nov 2026)
+│   │   ├── uart_fifo.sv                  # 16-byte TX/RX FIFO
+│   │   ├── uart_tx.v / uart_rx.v / uart.v  # Forencich cores, no longer instantiated
 │   │   ├── gpio_axil.sv                  # 32-pin GPIO
 │   │   ├── timer_axil.sv                 # Timer + IRQ
 │   │   ├── i2c_master_axil.sv            # I²C Master
@@ -766,6 +785,8 @@ In the AI integration test alone, `414027` AXI-Lite transactions were validated 
 | `make uart-baud` | One firmware sweeps **115200 → 1 Mbps → 9600** with `CPB` switched at run time (EK-2 multi-baud requirement); baud error +0.47 % / +4.17 % / +0.01 % at the 50 MHz simulation clock (at the ASIC's 27.0 MHz 1 Mbps is not reachable, §13.8); 56,651 protocol checks clean | **3 / 3 phases PASS** |
 | `make uart-stp` | Stop-bit **1 / 1.5 / 2** selectability — 4 `STP` settings measured start-to-start (frame lengths 4336 / 4552 / 4768 cycles), hardware-guaranteed extension | **4 / 4 PASS** |
 | `make uart-stream` | UART_1 DMA → AI SRAM, scenarios **A–G**: basic 16 B with pending interrupt and `STRM_CTRL[2]` clear · partial-word `wstrb` · busy `SADR` latch · mid-transfer ABORT + restart · DMA-off passthrough · UART_1 stop bits 1 / 1.5 / 2 · UART_1 RX/TX FIFO and the DMA bypassing the RX FIFO | **7 / 7 PASS** |
+| `make uart-hispeed` | UART_0 divider: for `CPB` 434, 217, 108, 54, 50, 33, 25, 17, 13, 10 and 8 (115,207 baud to 6.25 Mbps) and `CPB` 3 (runs at 8), the 9 bits of a 0x55 frame last exactly 9 × `CPB` clocks, 16 queued bytes are sent correctly, and 16 back-to-back bytes are received correctly with the sender's clock −2 / 0 / +2 % off; a stop bit of 0 sets `FSTA[7]` and stores nothing, a glitch shorter than half a bit is ignored | **12 / 12 settings PASS** |
+| `make uart-baud-fast` | The `uart-baud` firmware at SoC level at 2 Mbps (`CPB` 25), 2.94 Mbps (`CPB` 17) and 6.25 Mbps (`CPB` 8), decoded by the simulator's UART monitor | **3 / 3 phases PASS** |
 | `make uart-fifo` | UART_0 TX/RX FIFO, scenarios **A–F**: reset `FSTA` · 18 `TDR` writes without polling (17 frames back to back, 18th dropped with `FSTA[4]`, `TX_DONE` only after the last frame) · 20 received bytes without reads (16 kept in order, `RX_FULL` and `FSTA[5]`, legacy `CFG[1]`/`RDR`/`CFG=0` read loop) · `FCTL` pop and RX flush · TX flush · the EK-2 example sequence of `teknotest/sw/src/helloworld.c` | **6 / 6 PASS** |
 
 <p align="center">
@@ -2187,10 +2208,11 @@ signoff period (27.03 MHz), not measured — there is no silicon.
 | Item | FPGA, 50 MHz | ASIC, verified 27.0 MHz (37 ns) | Source |
 |---|---|---|---|
 | I²C SCL (EK-2: fixed 400 kHz) | 403.2 kHz, tLOW 1.24 µs | **≈218 kHz**, tLOW 2.29 µs — 400 kHz not met | `i2c_master_axil.sv:49` (124 clocks per SCL period) |
-| UART 1 Mbps (EK-2) | `CPB` 50 → 48 clocks: 1,041,667 baud (+4.2 %) | **not reachable**: the nearest settings give 24 clocks = 1,126,126 baud (+12.6 %) or 32 clocks = 844,595 baud (−15.5 %), both outside 8N1 tolerance | `uart_axil.sv:261`, `uart_tx.v:91` (bit = 8 × ⌊CPB / 8⌋ clocks) |
-| UART 115,200 | `CPB` 434 → 115,741 baud (+0.5 %) | `CPB` 232 → 116,496 baud (+1.1 %) | same |
-| UART 230,400 / 9,600 | `CPB` 217 → +0.5 % / `CPB` 5208 → +0.01 % | `CPB` 120 → 225,225 baud (−2.2 %) / `CPB` 2816 → 9,598 baud (−0.02 %) | same |
-| UART after reset (`CPB` = 434) | 115,741 baud | ≈62.6 kbaud — firmware must write `CPB` first | `uart_axil.sv:92`, `uart_stream_axil.sv:139` |
+| UART 1 Mbps (EK-2) | `CPB` 50: exact | `CPB` 27: exact | `uart_tx_core.sv`, `uart_rx_core.sv` (bit = `CPB` clocks since November 2026; with the old divider 1 Mbps was +4.2 % at 50 MHz and out of tolerance at 27 MHz) |
+| UART 115,200 | `CPB` 434 → 115,207 baud (+0.01 %) | `CPB` 234 → 115,385 baud (+0.16 %) | same; full table in §5.1 |
+| UART 230,400 / 9,600 | `CPB` 217 → +0.01 % / `CPB` 5208 → +0.01 % | `CPB` 117 → +0.16 % / `CPB` 2813 → −0.02 % | same |
+| UART maximum | `CPB` 8: 6.25 Mbps (simulated) | `CPB` 8: 3.375 Mbps | same |
+| UART after reset (`CPB` = 434) | 115,207 baud | ≈62.3 kbaud — firmware must write `CPB` first | `uart_axil.sv`, `uart_stream_axil.sv` |
 | QSPI SCLK, boot loader (PRE = 4) | 5.0 MHz | 2.7 MHz | `bootloader.S:32`, `qspi_master_axil.sv:107` |
 | Boot copy, AI inference | fixed cycle counts; 9.18 ms per inference | same cycle counts, wall-clock × 1.85; 16.98 ms per inference | §11.5 |
 | Timer, 1 Hz | `PRE` = 49,999,999 | `PRE` = 27,027,026 | `timer_axil.sv:82` |
@@ -2199,11 +2221,10 @@ The delivered firmware images are built for 50 MHz: UART `CPB` constants (`sw/de
 cycle-count delays and time-outs (`demo_main.c:93, 185, 463`), and the drivers have no clock macro
 (`sw/drivers/blogic_mcu.h`). Run unchanged on a 27.0 MHz chip, the demo firmware would talk at
 ≈62.6 kbaud; an ASIC image has to be rebuilt with 27.0 MHz constants. Of the specification's two
-absolute-rate requirements, the FPGA therefore meets both within its divider rounding (1 Mbps at
-+4.2 %, SCL 403.2 kHz), and the ASIC at its verified frequency meets neither; it still offers two
-standard baud rates within 1.1 % (115,200 and 9,600). Reaching 400 kHz and 1 Mbps at 27.0 MHz needs
-RTL changes (an I²C divider for the actual clock, a full-resolution UART divider) and so a full ASIC
-re-run, which was not done (§5.7).
+absolute-rate requirements, the FPGA meets both (1 Mbps exact since the full-resolution UART divider
+of November 2026, SCL 403.2 kHz). At its verified frequency the ASIC RTL now also reaches 1 Mbps
+exactly (`CPB` 27) but not 400 kHz SCL, which still needs an I²C divider for the actual clock; the
+committed ASIC results predate the new UART divider, so a full ASIC re-run is needed (§5.7).
 
 **Per-implementation performance.** Cycles per inference are identical (459,016 in
 simulation, 459,065 measured on the board; 21.0 × over the software baseline, both

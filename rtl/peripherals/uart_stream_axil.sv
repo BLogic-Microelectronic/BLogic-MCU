@@ -255,6 +255,7 @@ module uart_stream_axil #(
     logic [LW-1:0] txf_level, rxf_level;
     logic [ 7:0]   txf_rdata, rxf_rdata;
     logic          rxf_push, rxf_pop;
+    logic          rx_ferr_q;    // yapiskan cerceve hatasi
     logic          tx_ovf, rx_ovr;
 
     // Stop-bit uzatma (UART_0 ile ayni mantik, uart_axil.sv): 00=1, 01=+0.5 bit,
@@ -262,14 +263,14 @@ module uart_stream_axil #(
     // her zaman 1 stop biti uretiyordu. Cekirdek busy dusunce sayac yuklenir,
     // hat '1' kalir; sure bitince FIFO'da bayt varsa sonraki cerceve baslar,
     // yoksa TX_DONE kurulur.
-    logic [15:0] stp_presc;
+    logic [19:0] cpb_eff;      // kullanilan bit suresi (CPB, sinirlanmis)
+    logic        rx_ferr;      // cerceve hatasi pulse'i
     logic [19:0] stp_ext_cnt;
     logic        stp_extending;
     logic        stp_ext_load;
     logic        stp_hold;
     logic        tx_done_set;
 
-    assign stp_presc    = uart_cpb[18:3];
     assign stp_ext_load = prev_tx_busy && !tx_busy && (uart_stp != 2'b00);
     assign stp_hold     = stp_extending || stp_ext_load;
 
@@ -283,9 +284,9 @@ module uart_stream_axil #(
             if (stp_ext_load) begin
                 stp_extending <= 1'b1;
                 if (uart_stp[1])
-                    stp_ext_cnt <= {1'b0, stp_presc, 3'b000};   // +1 bit
+                    stp_ext_cnt <= cpb_eff;                      // +1 bit
                 else
-                    stp_ext_cnt <= {2'b00, stp_presc, 2'b00};   // +0.5 bit
+                    stp_ext_cnt <= {1'b0, cpb_eff[19:1]};        // +0.5 bit
             end else if (stp_extending) begin
                 if (stp_ext_cnt > 20'd1) begin
                     stp_ext_cnt <= stp_ext_cnt - 20'd1;
@@ -314,6 +315,7 @@ module uart_stream_axil #(
         fsta[4]     = tx_ovf;
         fsta[5]     = rx_ovr;
         fsta[6]     = tx_busy || stp_extending;
+        fsta[7]     = rx_ferr_q;
         fsta[8  +: LW] = txf_level;
         fsta[16 +: LW] = rxf_level;
     end
@@ -361,6 +363,7 @@ module uart_stream_axil #(
             rdr_last     <= 8'd0;
             tx_ovf       <= 1'b0;
             rx_ovr       <= 1'b0;
+            rx_ferr_q    <= 1'b0;
         end else begin
             prev_tx_busy <= tx_busy;
 
@@ -378,7 +381,9 @@ module uart_stream_axil #(
             if (err_clr) begin
                 tx_ovf <= 1'b0;
                 rx_ovr <= 1'b0;
+                rx_ferr_q <= 1'b0;
             end
+            if (rx_ferr) rx_ferr_q <= 1'b1;
             if (wr_tdr_hit && txf_full && !tx_start) tx_ovf <= 1'b1;
             if (rxf_push && rxf_full && !rxf_pop) rx_ovr <= 1'b1;
 
@@ -517,29 +522,27 @@ module uart_stream_axil #(
         end
     end
 
-    // UART çekirdekleri (Alex Forencich)
-    uart_tx i_uart_tx (
-        .clk           ( clk_i          ),
-        .rst           ( !rst_ni        ),
-        .s_axis_tdata  ( txf_rdata      ),
-        .s_axis_tvalid ( tx_start       ),
-        .s_axis_tready (                ),
-        .txd           ( txd_o          ),
-        .busy          ( tx_busy        ),
-        .prescale      ( uart_cpb[18:3] )
+    // UART cekirdekleri: bit suresi tam CPB cevrimi (EK-2: baud = f_clk / CPB)
+    uart_tx_core i_uart_tx (
+        .clk_i     ( clk_i     ),
+        .rst_ni    ( rst_ni    ),
+        .cpb_i     ( uart_cpb  ),
+        .data_i    ( txf_rdata ),
+        .valid_i   ( tx_start  ),
+        .busy_o    ( tx_busy   ),
+        .txd_o     ( txd_o     ),
+        .cpb_eff_o ( cpb_eff   )
     );
 
-    uart_rx i_uart_rx (
-        .clk           ( clk_i          ),
-        .rst           ( !rst_ni        ),
-        .m_axis_tdata  ( rx_data_out    ),
-        .m_axis_tvalid ( rx_valid       ),
-        .m_axis_tready ( 1'b1           ),
-        .rxd           ( rxd_i          ),
-        .busy          (                ),
-        .overrun_error (                ),
-        .frame_error   (                ),
-        .prescale      ( uart_cpb[18:3] )
+    uart_rx_core i_uart_rx (
+        .clk_i       ( clk_i       ),
+        .rst_ni      ( rst_ni      ),
+        .cpb_i       ( uart_cpb    ),
+        .rxd_i       ( rxd_i       ),
+        .data_o      ( rx_data_out ),
+        .valid_o     ( rx_valid    ),
+        .frame_err_o ( rx_ferr     ),
+        .busy_o      (             )
     );
 
 endmodule

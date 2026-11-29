@@ -71,10 +71,10 @@ jobs:
             targets: lint lint-fpga jtag-equiv
           - name: Regression (UART, Spike lockstep, QSPI)
             id: regression
-            targets: regression uart-baud
+            targets: regression uart-baud uart-baud-fast
           - name: Quick start and UART block tests
             id: uart
-            targets: sim uart-stp uart-fifo uart-stream
+            targets: sim uart-stp uart-fifo uart-hispeed uart-stream
           - name: Boot and QSPI
             id: boot
             targets: boot boot-real qspi-modes qspi-err

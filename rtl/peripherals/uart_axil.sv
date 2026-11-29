@@ -9,7 +9,8 @@
 // ============================================
 `timescale 1ns / 1ps
 
-// CPB = clk/baud; cekirdek 8x prescale ister, o yuzden CPB/8 baglanir.
+// CPB = clk/baud: her bit tam CPB saat cevrimi (uart_tx_core / uart_rx_core),
+// en az 8 (50 MHz'te 6.25 Mbps). Eski cekirdek CPB'yi 8'in katina yuvarliyordu.
 // STP[1:0]: 00=1 stop, 01=1.5, 1X=2. Ek sure asagidaki sayacla uretiliyor.
 //
 // TX ve RX FIFO (FIFO_DEPTH bayt, varsayilan 16). Eski tek baytlik
@@ -83,7 +84,8 @@ module uart_axil #(
     logic tx_start;
 
     // stop-bit uzatma sinyalleri
-    logic [15:0] stp_presc;
+    logic [19:0] cpb_eff;      // kullanilan bit suresi (CPB, sinirlanmis)
+    logic        rx_ferr;      // cerceve hatasi pulse'i
     logic [19:0] stp_ext_cnt;
     logic        stp_extending;
     logic        tx_done_set;
@@ -101,6 +103,7 @@ module uart_axil #(
     logic [LW-1:0] txf_level, rxf_level;
     logic [ 7:0]   txf_rdata, rxf_rdata;
     logic          rxf_pop;
+    logic          rx_ferr_q;    // yapiskan cerceve hatasi
     logic          tx_ovf, rx_ovr;   // yapiskan tasma bayraklari
     logic          cfg_rx_done;
 
@@ -207,6 +210,7 @@ module uart_axil #(
     //       [4] TX tasma (dolu FIFO'ya TDR yazildi, bayt atildi),
     //       [5] RX tasma (RX FIFO doluyken bayt geldi, bayt atildi),
     //       [6] TX mesgul (cerceve ya da stop uzatmasi suruyor),
+    //       [7] RX cerceve hatasi (stop biti 0 geldi, bayt atildi; yapiskan),
     //       [12:8] TX seviye, [20:16] RX seviye.
     logic [31:0] fsta;
     always_comb begin
@@ -218,6 +222,7 @@ module uart_axil #(
         fsta[4]     = tx_ovf;
         fsta[5]     = rx_ovr;
         fsta[6]     = tx_busy || stp_extending;
+        fsta[7]     = rx_ferr_q;
         fsta[8  +: LW] = txf_level;
         fsta[16 +: LW] = rxf_level;
     end
@@ -241,6 +246,7 @@ module uart_axil #(
             rdr_last     <= 8'd0;
             tx_ovf       <= 1'b0;
             rx_ovr       <= 1'b0;
+            rx_ferr_q    <= 1'b0;
         end else begin
             prev_tx_busy <= tx_busy;
 
@@ -256,7 +262,9 @@ module uart_axil #(
             if (err_clr) begin
                 tx_ovf <= 1'b0;
                 rx_ovr <= 1'b0;
+                rx_ferr_q <= 1'b0;
             end
+            if (rx_ferr) rx_ferr_q <= 1'b1;
             if (wr_tdr_hit && txf_full && !tx_start) tx_ovf <= 1'b1;
             if (rx_valid && rxf_full && !rxf_pop) rx_ovr <= 1'b1;
 
@@ -300,7 +308,6 @@ module uart_axil #(
     // Stop-bit uzatma: 00=1, 01=+0.5 bit, 1X=+1 bit.
     // Cekirdek busy dusunce sayac yuklenir, hat '1' kalir. Sure bitince
     // FIFO'da bayt varsa sonraki cerceve baslar, yoksa TX_DONE kurulur.
-    assign stp_presc    = uart_cpb[18:3];
     assign stp_ext_load = prev_tx_busy && !tx_busy && (uart_stp != 2'b00);
     assign stp_hold     = stp_extending || stp_ext_load;
 
@@ -316,9 +323,9 @@ module uart_axil #(
                 // 1 stop biti bitti, ek sureyi baslat
                 stp_extending <= 1'b1;
                 if (uart_stp[1])
-                    stp_ext_cnt <= {1'b0, stp_presc, 3'b000};   // +1 bit
+                    stp_ext_cnt <= cpb_eff;                      // +1 bit
                 else
-                    stp_ext_cnt <= {2'b00, stp_presc, 2'b00};   // +0.5 bit
+                    stp_ext_cnt <= {1'b0, cpb_eff[19:1]};        // +0.5 bit
             end else if (stp_extending) begin
                 if (stp_ext_cnt > 20'd1) begin
                     stp_ext_cnt <= stp_ext_cnt - 20'd1;
@@ -338,29 +345,27 @@ module uart_axil #(
     // sonraki cevrimde busy olur, cift baslatma olmaz.
     assign tx_start = !txf_empty && !tx_busy && !stp_hold;
 
-    // UART cekirdek baglantilari (Alex Forencich)
-    uart_tx i_uart_tx (
-        .clk           ( clk_i            ),
-        .rst           ( !rst_ni          ), // active-high reset
-        .s_axis_tdata  ( txf_rdata        ),
-        .s_axis_tvalid ( tx_start         ),
-        .s_axis_tready (                  ),
-        .txd           ( txd_o            ),
-        .busy          ( tx_busy          ),
-        .prescale      ( uart_cpb[18:3]   )  // prescale = CPB/8
+    // UART cekirdekleri: bit suresi tam CPB cevrimi (EK-2: baud = f_clk / CPB)
+    uart_tx_core i_uart_tx (
+        .clk_i     ( clk_i     ),
+        .rst_ni    ( rst_ni    ),
+        .cpb_i     ( uart_cpb  ),
+        .data_i    ( txf_rdata ),
+        .valid_i   ( tx_start  ),
+        .busy_o    ( tx_busy   ),
+        .txd_o     ( txd_o     ),
+        .cpb_eff_o ( cpb_eff   )
     );
 
-    uart_rx i_uart_rx (
-        .clk           ( clk_i            ),
-        .rst           ( !rst_ni          ), // active-high reset
-        .m_axis_tdata  ( rx_data_out      ),
-        .m_axis_tvalid ( rx_valid         ),
-        .m_axis_tready ( 1'b1             ), // alici hep hazir
-        .rxd           ( rxd_i            ),
-        .busy          (                  ),
-        .overrun_error (                  ),
-        .frame_error   (                  ),
-        .prescale      ( uart_cpb[18:3]   )  // prescale = CPB/8
+    uart_rx_core i_uart_rx (
+        .clk_i       ( clk_i       ),
+        .rst_ni      ( rst_ni      ),
+        .cpb_i       ( uart_cpb    ),
+        .rxd_i       ( rxd_i       ),
+        .data_o      ( rx_data_out ),
+        .valid_o     ( rx_valid    ),
+        .frame_err_o ( rx_ferr     ),
+        .busy_o      (             )
     );
 
 endmodule

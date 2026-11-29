@@ -79,9 +79,8 @@ add_files ../rtl/bus/periph_decoder.sv
 # Peripheraller
 add_files ../rtl/peripherals/uart_fifo.sv
 add_files ../rtl/peripherals/uart_axil.sv
-add_files ../rtl/peripherals/uart.v
-add_files ../rtl/peripherals/uart_rx.v
-add_files ../rtl/peripherals/uart_tx.v
+add_files ../rtl/peripherals/uart_rx_core.sv
+add_files ../rtl/peripherals/uart_tx_core.sv
 add_files ../rtl/peripherals/gpio_axil.sv
 add_files ../rtl/peripherals/timer_axil.sv
 add_files ../rtl/peripherals/i2c_master_axil.sv

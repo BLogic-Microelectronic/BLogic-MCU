@@ -72,6 +72,11 @@ typedef struct {
 #define UART_CFG_RX_READY    (1U << 1)
 #define UART_CFG_TX_DONE     (1U << 2)
 
+/* CPB = en yakin f_clk / baud; her bit tam CPB saat cevrimi, en az 8
+   (50 MHz'te: 434 = 115200, 50 = 1 Mbps, 25 = 2 Mbps, 17 = 2.94 Mbps, 8 = 6.25 Mbps) */
+#define UART_CPB_FOR(fclk, baud) ((uint32_t)(((fclk) + (baud) / 2U) / (baud)))
+#define UART_CPB_MIN         8U
+
 /* UART FIFO (her iki UART, 16 bayt TX + 16 bayt RX).
    TDR yazmasi TX FIFO'ya iter, CFG[1] = RX FIFO bos degil, RDR bastaki bayt,
    CFG'ye bit1=0 yazmak ya da FCTL_RX_POP bastaki bayti atar. */
@@ -83,6 +88,7 @@ typedef struct {
 #define UART_FSTA_TX_OVF     (1U << 4)   /* dolu FIFO'ya yazildi, bayt atildi */
 #define UART_FSTA_RX_OVR     (1U << 5)   /* RX FIFO doluyken bayt geldi, atildi */
 #define UART_FSTA_TX_BUSY    (1U << 6)   /* cerceve ya da stop uzatmasi suruyor */
+#define UART_FSTA_RX_FERR    (1U << 7)   /* stop biti 0 geldi, bayt atildi */
 #define UART_FSTA_TX_LVL(v)  (((v) >> 8) & 0x1FU)
 #define UART_FSTA_RX_LVL(v)  (((v) >> 16) & 0x1FU)
 #define UART_FCTL_TX_FLUSH   (1U << 0)

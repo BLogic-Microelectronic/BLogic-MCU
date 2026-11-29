@@ -41,8 +41,8 @@ TIMER_SRCS = $(COMMON_SV) \
 UART_SRCS  = $(COMMON_SV) \
              rtl/peripherals/uart_fifo.sv \
              rtl/peripherals/uart_axil.sv \
-             rtl/peripherals/verilog-uart/rtl/uart_tx.v \
-             rtl/peripherals/verilog-uart/rtl/uart_rx.v \
+             rtl/peripherals/uart_tx_core.sv \
+             rtl/peripherals/uart_rx_core.sv \
              verif/uvm/tb_uart_top.sv
 
 I2C_SRCS   = $(COMMON_SV) \

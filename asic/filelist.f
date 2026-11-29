@@ -110,9 +110,8 @@
 ../rtl/bus/periph_decoder.sv
 ../rtl/peripherals/uart_fifo.sv
 ../rtl/peripherals/uart_axil.sv
-../rtl/peripherals/uart.v
-../rtl/peripherals/uart_rx.v
-../rtl/peripherals/uart_tx.v
+../rtl/peripherals/uart_rx_core.sv
+../rtl/peripherals/uart_tx_core.sv
 ../rtl/peripherals/gpio_axil.sv
 ../rtl/peripherals/timer_axil.sv
 ../rtl/peripherals/i2c_master_axil.sv

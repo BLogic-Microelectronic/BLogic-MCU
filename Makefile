@@ -46,6 +46,17 @@ uart-baud:
 	    && echo "[UART-BAUD] PASS: UART_0 at 115200 baud, 1 Mbps and 9600 baud in one run (log: logs/sim/uart_baud_sweep/)" \
 	    || { echo "[UART-BAUD] FAIL (log: logs/sim/uart_baud_sweep/)"; exit 1; }
 
+# Ayni firmware SoC seviyesinde yuksek hizlarda: 2 Mbps (CPB 25), 2.94 Mbps
+# (CPB 17, FT232R'nin 3 Mbaud'una en yakin) ve 6.25 Mbps (CPB 8, en kucuk bolucu)
+uart-baud-fast:
+	rm -rf build
+	$(MAKE) -f Makefile.verilator sim FW_SRC=sw/tests/uart_baud_sweep.c \
+	    EXTRA_CFLAGS="-DSWEEP_CPB0=25 -DSWEEP_CPB1=17 -DSWEEP_CPB2=8" \
+	    SIM_PLUSARGS="+SWEEP=25,17,8" TEST_NAME=uart_baud_fast
+	@grep -q "^result=PASS" logs/sim/uart_baud_fast/result.log \
+	    && echo "[UART-BAUD-FAST] PASS: UART_0 at 2 Mbps, 2.94 Mbps and 6.25 Mbps in one run (log: logs/sim/uart_baud_fast/)" \
+	    || { echo "[UART-BAUD-FAST] FAIL (log: logs/sim/uart_baud_fast/)"; exit 1; }
+
 # stop-bit 1 / 1.5 / 2 dogrulamasi
 UARTSTP_DIR = obj_dir_uart_stp
 uart-stp:
@@ -54,7 +65,7 @@ uart-stp:
 	    -Mdir $(UARTSTP_DIR) -o uart_stp_sim \
 	    -Wno-fatal -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
 	    -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-MODDUP -Wno-PINMISSING -Wno-UNOPTFLAT \
-	    rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx.v rtl/peripherals/uart_rx.v \
+	    rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx_core.sv rtl/peripherals/uart_rx_core.sv \
 	    verif/sva/tb_log_pkg.sv verif/tb/uart_stp_tb.sv verif/sva/uart_func_cov.sv
 	cd $(UARTSTP_DIR) && ./uart_stp_sim 2>&1 | tee uart_stp_run.log
 	@python3 scripts/test_report.py uart-stp $(UARTSTP_DIR) --log $(UARTSTP_DIR)/uart_stp_run.log || true
@@ -70,13 +81,29 @@ uart-fifo:
 	    -Mdir $(UARTFIFO_DIR) -o uart_fifo_sim \
 	    -Wno-fatal -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
 	    -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-MODDUP -Wno-PINMISSING -Wno-UNOPTFLAT \
-	    rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx.v rtl/peripherals/uart_rx.v \
+	    rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx_core.sv rtl/peripherals/uart_rx_core.sv \
 	    verif/sva/tb_log_pkg.sv verif/tb/uart_fifo_tb.sv verif/sva/uart_func_cov.sv
 	cd $(UARTFIFO_DIR) && ./uart_fifo_sim 2>&1 | tee uart_fifo_run.log
 	@python3 scripts/test_report.py uart-fifo $(UARTFIFO_DIR) --log $(UARTFIFO_DIR)/uart_fifo_run.log || true
 	@grep -aq "TEST SUCCESS" $(UARTFIFO_DIR)/uart_fifo_run.log \
 	    && echo "[UART-FIFO] PASS: UART_0 TX/RX FIFO, 6 scenarios (log: $(UARTFIFO_DIR)/uart_fifo_run.log)" \
 	    || { echo "[UART-FIFO] FAIL (log: $(UARTFIFO_DIR)/uart_fifo_run.log)"; exit 1; }
+
+# UART_0 bolucu ve yuksek hiz (CPB 8..434, -2/0/+2 % baud farki)
+UARTHS_DIR = obj_dir_uart_hispeed
+uart-hispeed:
+	rm -rf $(UARTHS_DIR)
+	verilator --binary $(TBCOV) --timing --top-module uart_hispeed_tb \
+	    -Mdir $(UARTHS_DIR) -o uart_hispeed_sim \
+	    -Wno-fatal -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
+	    -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-MODDUP -Wno-PINMISSING -Wno-UNOPTFLAT \
+	    rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx_core.sv rtl/peripherals/uart_rx_core.sv \
+	    verif/sva/tb_log_pkg.sv verif/tb/uart_hispeed_tb.sv verif/sva/uart_func_cov.sv
+	cd $(UARTHS_DIR) && ./uart_hispeed_sim 2>&1 | tee uart_hispeed_run.log
+	@python3 scripts/test_report.py uart-hispeed $(UARTHS_DIR) --log $(UARTHS_DIR)/uart_hispeed_run.log || true
+	@grep -aq "TEST SUCCESS" $(UARTHS_DIR)/uart_hispeed_run.log \
+	    && echo "[UART-HISPEED] PASS: UART_0 at 115200 baud to 6.25 Mbps, exact CPB divider (log: $(UARTHS_DIR)/uart_hispeed_run.log)" \
+	    || { echo "[UART-HISPEED] FAIL (log: $(UARTHS_DIR)/uart_hispeed_run.log)"; exit 1; }
 
 # UART stream: DMA -> AI SRAM dogrulamasi
 UARTSTRM_DIR = obj_dir_uart_stream
@@ -86,7 +113,7 @@ uart-stream:
 	    -Mdir $(UARTSTRM_DIR) -o uart_stream_sim \
 	    -Wno-fatal -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
 	    -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-MODDUP -Wno-PINMISSING -Wno-UNOPTFLAT \
-	    rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_stream_axil.sv rtl/peripherals/uart_tx.v rtl/peripherals/uart_rx.v \
+	    rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_stream_axil.sv rtl/peripherals/uart_tx_core.sv rtl/peripherals/uart_rx_core.sv \
 	    verif/sva/tb_log_pkg.sv verif/tb/uart_stream_tb.sv
 	cd $(UARTSTRM_DIR) && ./uart_stream_sim 2>&1 | tee uart_stream_run.log
 	@python3 scripts/test_report.py uart-stream $(UARTSTRM_DIR) --log $(UARTSTRM_DIR)/uart_stream_run.log || true
@@ -721,6 +748,8 @@ test-all:
 	ub=PASS; $(MAKE) uart-baud || { ub=FAIL; overall=1; }; \
 	us=PASS; $(MAKE) uart-stp  || { us=FAIL; overall=1; }; \
 	uf=PASS; $(MAKE) uart-fifo || { uf=FAIL; overall=1; }; \
+	uh=PASS; $(MAKE) uart-hispeed || { uh=FAIL; overall=1; }; \
+	ubf=PASS; $(MAKE) uart-baud-fast || { ubf=FAIL; overall=1; }; \
 	ut=PASS; $(MAKE) uart-stream || { ut=FAIL; overall=1; }; \
 	b=PASS; $(MAKE) boot       || { b=FAIL; overall=1; }; \
 	q=PASS; $(MAKE) qspi-modes || { q=FAIL; overall=1; }; \
@@ -744,6 +773,8 @@ test-all:
 	echo "  uart-baud        115200 / 1M / 9600 baud               : $$ub"; \
 	echo "  uart-stp         1 / 1.5 / 2 stop bits                 : $$us"; \
 	echo "  uart-fifo        UART_0 TX/RX FIFOs, 6 scenarios       : $$uf"; \
+	echo "  uart-hispeed     CPB divider, 115200 to 6.25 Mbps      : $$uh"; \
+	echo "  uart-baud-fast   SoC at 2 / 2.94 / 6.25 Mbps           : $$ubf"; \
 	echo "  uart-stream      UART_1 DMA into AI SRAM               : $$ut"; \
 	echo "  boot             boot from QSPI flash                  : $$b"; \
 	echo "  qspi-modes       x1/x2/x4, 4-byte addresses            : $$q"; \
