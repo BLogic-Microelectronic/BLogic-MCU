@@ -39,6 +39,7 @@ TIMER_SRCS = $(COMMON_SV) \
              verif/uvm/tb_timer_top.sv
 
 UART_SRCS  = $(COMMON_SV) \
+             rtl/peripherals/uart_fifo.sv \
              rtl/peripherals/uart_axil.sv \
              rtl/peripherals/verilog-uart/rtl/uart_tx.v \
              rtl/peripherals/verilog-uart/rtl/uart_rx.v \

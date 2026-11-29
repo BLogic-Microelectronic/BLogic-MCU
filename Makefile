@@ -54,13 +54,29 @@ uart-stp:
 	    -Mdir $(UARTSTP_DIR) -o uart_stp_sim \
 	    -Wno-fatal -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
 	    -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-MODDUP -Wno-PINMISSING -Wno-UNOPTFLAT \
-	    rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx.v rtl/peripherals/uart_rx.v \
+	    rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx.v rtl/peripherals/uart_rx.v \
 	    verif/sva/tb_log_pkg.sv verif/tb/uart_stp_tb.sv verif/sva/uart_func_cov.sv
 	cd $(UARTSTP_DIR) && ./uart_stp_sim 2>&1 | tee uart_stp_run.log
 	@python3 scripts/test_report.py uart-stp $(UARTSTP_DIR) --log $(UARTSTP_DIR)/uart_stp_run.log || true
 	@grep -aq "TEST SUCCESS" $(UARTSTP_DIR)/uart_stp_run.log \
 	    && echo "[UART-STP] PASS: 1, 1.5 and 2 stop bits (log: $(UARTSTP_DIR)/uart_stp_run.log)" \
 	    || { echo "[UART-STP] FAIL (log: $(UARTSTP_DIR)/uart_stp_run.log)"; exit 1; }
+
+# UART_0 TX/RX FIFO dogrulamasi
+UARTFIFO_DIR = obj_dir_uart_fifo
+uart-fifo:
+	rm -rf $(UARTFIFO_DIR)
+	verilator --binary $(TBCOV) --timing --top-module uart_fifo_tb \
+	    -Mdir $(UARTFIFO_DIR) -o uart_fifo_sim \
+	    -Wno-fatal -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
+	    -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-MODDUP -Wno-PINMISSING -Wno-UNOPTFLAT \
+	    rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_axil.sv rtl/peripherals/uart_tx.v rtl/peripherals/uart_rx.v \
+	    verif/sva/tb_log_pkg.sv verif/tb/uart_fifo_tb.sv verif/sva/uart_func_cov.sv
+	cd $(UARTFIFO_DIR) && ./uart_fifo_sim 2>&1 | tee uart_fifo_run.log
+	@python3 scripts/test_report.py uart-fifo $(UARTFIFO_DIR) --log $(UARTFIFO_DIR)/uart_fifo_run.log || true
+	@grep -aq "TEST SUCCESS" $(UARTFIFO_DIR)/uart_fifo_run.log \
+	    && echo "[UART-FIFO] PASS: UART_0 TX/RX FIFO, 6 scenarios (log: $(UARTFIFO_DIR)/uart_fifo_run.log)" \
+	    || { echo "[UART-FIFO] FAIL (log: $(UARTFIFO_DIR)/uart_fifo_run.log)"; exit 1; }
 
 # UART stream: DMA -> AI SRAM dogrulamasi
 UARTSTRM_DIR = obj_dir_uart_stream
@@ -70,12 +86,12 @@ uart-stream:
 	    -Mdir $(UARTSTRM_DIR) -o uart_stream_sim \
 	    -Wno-fatal -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
 	    -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-MODDUP -Wno-PINMISSING -Wno-UNOPTFLAT \
-	    rtl/peripherals/uart_stream_axil.sv rtl/peripherals/uart_tx.v rtl/peripherals/uart_rx.v \
+	    rtl/peripherals/uart_fifo.sv rtl/peripherals/uart_stream_axil.sv rtl/peripherals/uart_tx.v rtl/peripherals/uart_rx.v \
 	    verif/sva/tb_log_pkg.sv verif/tb/uart_stream_tb.sv
 	cd $(UARTSTRM_DIR) && ./uart_stream_sim 2>&1 | tee uart_stream_run.log
 	@python3 scripts/test_report.py uart-stream $(UARTSTRM_DIR) --log $(UARTSTRM_DIR)/uart_stream_run.log || true
 	@grep -aq "TEST SUCCESS" $(UARTSTRM_DIR)/uart_stream_run.log \
-	    && echo "[UART-STREAM] PASS: UART_1 stream DMA into the AI SRAM and stop bits, 6 scenarios (log: $(UARTSTRM_DIR)/uart_stream_run.log)" \
+	    && echo "[UART-STREAM] PASS: UART_1 stream DMA into the AI SRAM, stop bits and FIFOs, 7 scenarios (log: $(UARTSTRM_DIR)/uart_stream_run.log)" \
 	    || { echo "[UART-STREAM] FAIL (log: $(UARTSTRM_DIR)/uart_stream_run.log)"; exit 1; }
 
 # QSPI boot akisi (her kosuda temiz build)
@@ -704,6 +720,7 @@ test-all:
 	r=PASS; $(MAKE) regression || { r=FAIL; overall=1; }; \
 	ub=PASS; $(MAKE) uart-baud || { ub=FAIL; overall=1; }; \
 	us=PASS; $(MAKE) uart-stp  || { us=FAIL; overall=1; }; \
+	uf=PASS; $(MAKE) uart-fifo || { uf=FAIL; overall=1; }; \
 	ut=PASS; $(MAKE) uart-stream || { ut=FAIL; overall=1; }; \
 	b=PASS; $(MAKE) boot       || { b=FAIL; overall=1; }; \
 	q=PASS; $(MAKE) qspi-modes || { q=FAIL; overall=1; }; \
@@ -726,6 +743,7 @@ test-all:
 	echo "  regression       UART x3, Spike lockstep, QSPI boot     : $$r"; \
 	echo "  uart-baud        115200 / 1M / 9600 baud               : $$ub"; \
 	echo "  uart-stp         1 / 1.5 / 2 stop bits                 : $$us"; \
+	echo "  uart-fifo        UART_0 TX/RX FIFOs, 6 scenarios       : $$uf"; \
 	echo "  uart-stream      UART_1 DMA into AI SRAM               : $$ut"; \
 	echo "  boot             boot from QSPI flash                  : $$b"; \
 	echo "  qspi-modes       x1/x2/x4, 4-byte addresses            : $$q"; \
@@ -846,7 +864,7 @@ help:
 	@printf '%s\n' ''
 	@printf '%s\n' 'Peripherals'
 	@printf '%s\n' '  make uart-stp            UART with 1, 1.5 and 2 stop bits (UART testbench)'
-	@printf '%s\n' '  make uart-stream         UART_1 stream DMA into the AI SRAM and stop bits, 6 scenarios (UART_1 testbench)'
+	@printf '%s\n' '  make uart-stream         UART_1 stream DMA into the AI SRAM, stop bits and FIFOs, 7 scenarios (UART_1 testbench)'
 	@printf '%s\n' '  make soc-strm            UART_1 stream in the SoC, with interrupt 18'
 	@printf '%s\n' '  make soc-timer           Timer count, reload, prescaler and interrupt 16'
 	@printf '%s\n' '  make i2c-sys             I2C master against an echo slave (write, read, NACK)'

@@ -44,18 +44,20 @@ package tb_log_pkg;
         string regs[$];
         off = {24'd0, a[7:0]};
         case (a[31:8])
-            24'h400000: begin blk = "UART0"; regs = '{"CPB", "STP", "RDR", "TDR", "CFG"}; end
+            24'h400000: begin blk = "UART0"; regs = '{"CPB", "STP", "RDR", "TDR", "CFG",
+                                                      "", "", "", "", "", "FSTA", "FCTL"}; end
             24'h400001: begin blk = "GPIO";  regs = '{"IDR", "ODR"}; end
             24'h400002: begin blk = "TIMER"; regs = '{"PRE", "ARE", "CLR", "ENA", "MOD", "CNT", "EVN", "EVC"}; end
             24'h400003: begin blk = "UART1"; regs = '{"CPB", "STP", "RDR", "TDR", "CFG",
-                                                      "STRM_ADDR", "STRM_LEN", "STRM_CTRL", "STRM_STAT"}; end
+                                                      "STRM_ADDR", "STRM_LEN", "STRM_CTRL", "STRM_STAT",
+                                                      "", "FSTA", "FCTL"}; end
             24'h400004: begin blk = "I2C";   regs = '{"NBY", "ADR", "RDR", "TDR", "CFG"}; end
             24'h400005: begin blk = "QSPI";  regs = '{"CCR", "ADR", "DR", "STA", "FCR"}; end
             24'h400006: begin blk = "AI";    regs = '{"CTRL", "STATUS", "DATA_ADDR", "OUT_ADDR"}; end
             default:    return $sformatf("unmapped 0x%08h", a);
         endcase
         idx = off / 4;
-        if (off % 4 == 0 && idx < regs.size()) return {blk, ".", regs[idx]};
+        if (off % 4 == 0 && idx < regs.size() && regs[idx] != "") return {blk, ".", regs[idx]};
         return $sformatf("%s+0x%02h", blk, off);
     endfunction
 

@@ -23,6 +23,8 @@ module uart_stream_tb;
     localparam logic [5:0] A_SLEN = 6'h18;
     localparam logic [5:0] A_SCTL = 6'h1C;
     localparam logic [5:0] A_SSTA = 6'h20;
+    localparam logic [5:0] A_FSTA = 6'h28;
+    localparam logic [5:0] A_FCTL = 6'h2C;
 
     localparam int unsigned CPB     = 64;            // hizli sim baud
     localparam int unsigned BIT_CLK = CPB;           // 1 bit = CPB clk
@@ -438,9 +440,59 @@ module uart_stream_tb;
         end
         $display("[F] PASS: STP selects 1, 1.5 and 2 stop bits on UART_1");
 
+        // G) UART_1 TX/RX FIFO: DMA kapaliyken baytlar RX FIFO'da birikir,
+        // DMA acikken FIFO'ya girmez; TX FIFO poll'suz yazilan baytlari gonderir.
+        $display("[G] UART_1 TX/RX FIFO and DMA bypass");
+        blog.note(cyc, "scenario G: UART_1 RX/TX FIFO with the DMA off, RX FIFO bypassed while the DMA runs");
+        axi_write(A_CFG, 32'h0);
+        axi_read(A_FSTA, r);
+        blog.require(cyc, r == 32'h5, "[G] FSTA is TX empty + RX empty", $sformatf("FSTA = 0x%08x", r));
+        for (int i = 0; i < 5; i++) uart_send_byte(8'hC0 + 8'(i));
+        repeat (4) @(posedge clk);
+        axi_read(A_FSTA, r);
+        blog.require(cyc, r[20:16] == 5'd5 && !r[2], "[G] 5 bytes wait in the RX FIFO", $sformatf("FSTA = 0x%08x", r));
+        for (int i = 0; i < 5; i++) begin
+            axi_read(A_RDR, r);
+            blog.require(cyc, r[7:0] == 8'hC0 + 8'(i), $sformatf("[G] RDR gives byte %0d in order", i), $sformatf("0x%02x", r[7:0]));
+            axi_write(A_CFG, 32'h0);
+        end
+        axi_read(A_CFG, r);
+        blog.require(cyc, !r[1], "[G] CFG.RX_DONE clear after 5 reads", $sformatf("CFG = 0x%08x", r));
+
+        // DMA acik: baytlar bellege gider, RX FIFO bos kalir
+        base_idx = 32'h200 >> 2;
+        axi_write(A_SADR, MEM_BASE + 32'h200);
+        axi_write(A_SLEN, 32'd4);
+        axi_write(A_SCTL, 32'h1);
+        for (int i = 0; i < 4; i++) uart_send_byte(8'hD0 + 8'(i));
+        wait_done(sta);
+        check_word(base_idx, 32'hD3D2D1D0, "G");
+        axi_read(A_FSTA, r);
+        blog.require(cyc, r[2] && r[20:16] == 5'd0, "[G] bytes taken by the DMA do not enter the RX FIFO", $sformatf("FSTA = 0x%08x", r));
+        axi_write(A_SCTL, 32'h4);                    // kesmeyi temizle
+
+        // TX: 4 bayt poll'suz; TX_DONE yalniz son cerceveden sonra
+        begin
+            longint unsigned t0, t1;
+            int unsigned bitc;
+            bitc = (CPB / 8) * 8;
+            axi_write(A_CFG, 32'h0);
+            t0 = cyc;
+            for (int i = 0; i < 4; i++) axi_write(A_TDR, 32'hFF);
+            axi_read(A_FSTA, r);
+            blog.require(cyc, r[12:8] == 5'd3 && r[6], "[G] 3 bytes queued behind the frame on the line", $sformatf("FSTA = 0x%08x", r));
+            do axi_read(A_CFG, r); while (!r[2]);
+            t1 = cyc;
+            blog.require(cyc, t1 - t0 >= 4 * 10 * bitc - 8, "[G] CFG.TX_DONE sets after all 4 frames",
+                         $sformatf("%0d cycles, 4 frames are %0d", t1 - t0, 4 * 10 * bitc));
+            blog.require(cyc, t1 - t0 <= 4 * 10 * bitc + 64, "[G] the 4 frames go back to back",
+                         $sformatf("%0d cycles, 4 frames are %0d", t1 - t0, 4 * 10 * bitc));
+        end
+        $display("[G] PASS: UART_1 FIFOs work and the DMA bypasses the RX FIFO");
+
         blog.close();
         $display("");
-        $display("*** TEST SUCCESS *** UART stream DMA: all 6 scenarios (A to F) passed");
+        $display("*** TEST SUCCESS *** UART stream DMA: all 7 scenarios (A to G) passed");
         $finish;
     end
 

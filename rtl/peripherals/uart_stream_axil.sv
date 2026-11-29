@@ -12,7 +12,8 @@
 module uart_stream_axil #(
     parameter logic [31:0] DEFAULT_STRM_ADDR = 32'h0003_0000, // AI SRAM giriş
     parameter logic [31:0] DEFAULT_STRM_LEN  = 32'd1960,      // 49*40*1 INT8
-    parameter logic [ 3:0] DMA_AXI_ID        = 4'h3
+    parameter logic [ 3:0] DMA_AXI_ID        = 4'h3,
+    parameter int unsigned FIFO_DEPTH        = 16             // TX/RX FIFO (bayt)
 )(
     input  logic        clk_i,
     input  logic        rst_ni,
@@ -96,12 +97,17 @@ module uart_stream_axil #(
     localparam logic [5:0] ADDR_SLEN = 6'h18; // STRM_LEN
     localparam logic [5:0] ADDR_SCTL = 6'h1C; // STRM_CTRL
     localparam logic [5:0] ADDR_SSTA = 6'h20; // STRM_STAT
+    localparam logic [5:0] ADDR_FSTA = 6'h28; // FIFO durumu (RO), UART_0 ile ayni
+    localparam logic [5:0] ADDR_FCTL = 6'h2C; // FIFO kontrol (WO)
+
+    localparam int unsigned LW = $clog2(FIFO_DEPTH) + 1;
 
     // Register değişkenleri
     logic [31:0] uart_cpb;
     logic [ 1:0] uart_stp;
-    logic [ 7:0] uart_rdr;
-    logic [ 7:0] uart_tdr;
+    logic [ 7:0] uart_rdr;      // RDR okuma degeri (RX FIFO basi)
+    logic [ 7:0] uart_tdr;      // son yazilan TDR (geri okuma)
+    logic [ 7:0] rdr_last;      // FIFO bosken RDR'nin gosterdigi son bayt
     logic        cfg_tx_en, cfg_rx_done, cfg_tx_done;
     logic [31:0] strm_base;   // DMA başlangıç adresi (sabit)
     logic [31:0] strm_addr;   // ilerleyen DMA adresi
@@ -118,6 +124,8 @@ module uart_stream_axil #(
     logic        wr_cfg_hit;
     logic [31:0] wr_cfg_data;
     logic        wr_tdr_hit;
+    logic        wr_fctl_hit;
+    logic [ 3:0] wr_fctl_data;
     logic        strm_start;  // STRM_CTRL[0] pulse
     logic        strm_abort;  // STRM_CTRL[1] pulse
     logic        strm_irq_clr; // STRM_CTRL[2] pulse: kesme bekleyenini temizle
@@ -149,12 +157,15 @@ module uart_stream_axil #(
             wr_cfg_hit    <= 1'b0;
             wr_cfg_data   <= 32'd0;
             wr_tdr_hit    <= 1'b0;
+            wr_fctl_hit   <= 1'b0;
+            wr_fctl_data  <= 4'd0;
             strm_start    <= 1'b0;
             strm_abort    <= 1'b0;
             strm_irq_clr  <= 1'b0;
         end else begin
             wr_cfg_hit <= 1'b0;
             wr_tdr_hit <= 1'b0;
+            wr_fctl_hit <= 1'b0;
             strm_start <= 1'b0;
             strm_abort <= 1'b0;
             strm_irq_clr <= 1'b0;
@@ -176,6 +187,7 @@ module uart_stream_axil #(
                     ADDR_TDR:  begin uart_tdr <= s_axi_wdata[7:0]; wr_tdr_hit <= 1'b1; end
                     ADDR_CFG:  begin wr_cfg_hit <= 1'b1; wr_cfg_data <= s_axi_wdata; end
                     ADDR_SLEN: strm_len <= s_axi_wdata;
+                    ADDR_FCTL: begin wr_fctl_hit <= 1'b1; wr_fctl_data <= s_axi_wdata[3:0]; end
                     ADDR_SCTL: begin
                         strm_start <= s_axi_wdata[0];
                         strm_abort <= s_axi_wdata[1];
@@ -224,6 +236,7 @@ module uart_stream_axil #(
                     ADDR_SADR: s_axi_rdata <= strm_base;
                     ADDR_SLEN: s_axi_rdata <= strm_len;
                     ADDR_SSTA: s_axi_rdata <= {strm_rxcnt[15:0], 13'd0, irq_o, dma_done, dma_busy};
+                    ADDR_FSTA: s_axi_rdata <= fsta;
                     default:   s_axi_rdata <= 32'd0;
                 endcase
             end else if (s_axi_rvalid && s_axi_rready) begin
@@ -232,21 +245,28 @@ module uart_stream_axil #(
         end
     end
 
-    // TX/RX bayrak kontrolü. DMA aktifken RX baytları packer'a gider, RDR güncellenmez.
+    // TX/RX bayrak kontrolü. DMA aktifken RX baytları packer'a gider, RX FIFO'ya girmez.
+    // TX ve RX FIFO davranisi UART_0 (uart_axil.sv) ile aynidir: TDR TX FIFO'ya
+    // iter, CFG[1] = RX FIFO bos degil, CFG'ye bit1=0 ya da FCTL[3] bastaki
+    // bayti atar, CFG[2] son cerceve bitip TX FIFO bosalinca kurulur.
     logic tx_start;
+
+    logic          txf_empty, txf_full, rxf_empty, rxf_full;
+    logic [LW-1:0] txf_level, rxf_level;
+    logic [ 7:0]   txf_rdata, rxf_rdata;
+    logic          rxf_push, rxf_pop;
+    logic          tx_ovf, rx_ovr;
 
     // Stop-bit uzatma (UART_0 ile ayni mantik, uart_axil.sv): 00=1, 01=+0.5 bit,
     // 1X=+1 bit. Eskiden STP yalnizca saklaniyor ve geri okunuyordu; verici
     // her zaman 1 stop biti uretiyordu. Cekirdek busy dusunce sayac yuklenir,
-    // hat '1' kalir, sure bitince TX_DONE kurulur; uzatma sirasinda gelen TDR
-    // yazmasi bekletilir ve uzatma bitince gonderilir.
+    // hat '1' kalir; sure bitince FIFO'da bayt varsa sonraki cerceve baslar,
+    // yoksa TX_DONE kurulur.
     logic [15:0] stp_presc;
     logic [19:0] stp_ext_cnt;
     logic        stp_extending;
     logic        stp_ext_load;
     logic        stp_hold;
-    logic        tx_pending;
-    logic        tx_pending_fire;
     logic        tx_done_set;
 
     assign stp_presc    = uart_cpb[18:3];
@@ -257,14 +277,9 @@ module uart_stream_axil #(
         if (!rst_ni) begin
             stp_ext_cnt     <= 20'd0;
             stp_extending   <= 1'b0;
-            tx_pending      <= 1'b0;
-            tx_pending_fire <= 1'b0;
             tx_done_set     <= 1'b0;
         end else begin
             tx_done_set     <= 1'b0;
-            tx_pending_fire <= 1'b0;
-            if (wr_tdr_hit && stp_hold)
-                tx_pending <= 1'b1;
             if (stp_ext_load) begin
                 stp_extending <= 1'b1;
                 if (uart_stp[1])
@@ -277,28 +292,75 @@ module uart_stream_axil #(
                 end else begin
                     stp_extending <= 1'b0;
                     stp_ext_cnt   <= 20'd0;
-                    tx_done_set   <= 1'b1;
-                    if (tx_pending) begin
-                        tx_pending      <= 1'b0;
-                        tx_pending_fire <= 1'b1;
-                    end
+                    tx_done_set   <= txf_empty && !wr_tdr_hit;  // kuyruk bos: bitti
                 end
             end else if (prev_tx_busy && !tx_busy) begin
-                tx_done_set <= 1'b1;   // 1 stop biti, hemen done
+                tx_done_set <= txf_empty && !wr_tdr_hit;  // 1 stop biti, kuyruk bos
             end
         end
     end
 
-    // yeni cerceve ancak stop suresi dolunca baslar
-    assign tx_start = (wr_tdr_hit && !stp_hold) || tx_pending_fire;
+    // FIFO'da bayt varken ve hat bosken tek cevrimlik baslatma (uart_axil ile ayni)
+    assign tx_start = !txf_empty && !tx_busy && !stp_hold;
+
+    // FSTA: UART_0 ile ayni yerlesim (bkz. uart_axil.sv)
+    logic [31:0] fsta;
+    always_comb begin
+        fsta        = 32'd0;
+        fsta[0]     = txf_empty;
+        fsta[1]     = txf_full;
+        fsta[2]     = rxf_empty;
+        fsta[3]     = rxf_full;
+        fsta[4]     = tx_ovf;
+        fsta[5]     = rx_ovr;
+        fsta[6]     = tx_busy || stp_extending;
+        fsta[8  +: LW] = txf_level;
+        fsta[16 +: LW] = rxf_level;
+    end
+
+    assign rxf_push    = rx_valid && !dma_busy;   // DMA aktifken bayt packer'a
+    assign cfg_rx_done = !rxf_empty;
+    assign uart_rdr    = rxf_empty ? rdr_last : rxf_rdata;
+    assign rxf_pop     = (wr_cfg_hit && !wr_cfg_data[1]) || (wr_fctl_hit && wr_fctl_data[3]);
+
+    wire txf_flush = wr_fctl_hit && wr_fctl_data[0];
+    wire rxf_flush = wr_fctl_hit && wr_fctl_data[1];
+    wire err_clr   = wr_fctl_hit && wr_fctl_data[2];
+
+    uart_fifo #(.DEPTH(FIFO_DEPTH), .WIDTH(8)) i_tx_fifo (
+        .clk_i   ( clk_i      ),
+        .rst_ni  ( rst_ni     ),
+        .flush_i ( txf_flush  ),
+        .push_i  ( wr_tdr_hit ),
+        .wdata_i ( uart_tdr   ),
+        .pop_i   ( tx_start   ),
+        .rdata_o ( txf_rdata  ),
+        .empty_o ( txf_empty  ),
+        .full_o  ( txf_full   ),
+        .level_o ( txf_level  )
+    );
+
+    uart_fifo #(.DEPTH(FIFO_DEPTH), .WIDTH(8)) i_rx_fifo (
+        .clk_i   ( clk_i       ),
+        .rst_ni  ( rst_ni      ),
+        .flush_i ( rxf_flush   ),
+        .push_i  ( rxf_push    ),
+        .wdata_i ( rx_data_out ),
+        .pop_i   ( rxf_pop     ),
+        .rdata_o ( rxf_rdata   ),
+        .empty_o ( rxf_empty   ),
+        .full_o  ( rxf_full    ),
+        .level_o ( rxf_level   )
+    );
 
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if (!rst_ni) begin
             cfg_tx_en    <= 1'b0;
             cfg_tx_done  <= 1'b0;
-            cfg_rx_done  <= 1'b0;
             prev_tx_busy <= 1'b0;
-            uart_rdr     <= 8'd0;
+            rdr_last     <= 8'd0;
+            tx_ovf       <= 1'b0;
+            rx_ovr       <= 1'b0;
         end else begin
             prev_tx_busy <= tx_busy;
 
@@ -309,15 +371,19 @@ module uart_stream_axil #(
                 cfg_tx_en   <= 1'b0;
             end
 
-            // DMA kapalıyken RX'i RDR'ye al
-            if (rx_valid && !dma_busy) begin
-                uart_rdr    <= rx_data_out;
-                cfg_rx_done <= 1'b1;
+            // atilan bayt FIFO bosalinca RDR'de kalir
+            if (rxf_pop && !rxf_empty) rdr_last <= rxf_rdata;
+
+            // tasmalar: bayt atilir, bayrak FCTL[2] ile temizlenir
+            if (err_clr) begin
+                tx_ovf <= 1'b0;
+                rx_ovr <= 1'b0;
             end
+            if (wr_tdr_hit && txf_full && !tx_start) tx_ovf <= 1'b1;
+            if (rxf_push && rxf_full && !rxf_pop) rx_ovr <= 1'b1;
 
             if (wr_cfg_hit) begin
                 cfg_tx_en <= wr_cfg_data[0];
-                if (!wr_cfg_data[1]) cfg_rx_done <= 1'b0;
                 if (!wr_cfg_data[2]) cfg_tx_done <= 1'b0;
             end
         end
@@ -455,7 +521,7 @@ module uart_stream_axil #(
     uart_tx i_uart_tx (
         .clk           ( clk_i          ),
         .rst           ( !rst_ni        ),
-        .s_axis_tdata  ( uart_tdr       ),
+        .s_axis_tdata  ( txf_rdata      ),
         .s_axis_tvalid ( tx_start       ),
         .s_axis_tready (                ),
         .txd           ( txd_o          ),

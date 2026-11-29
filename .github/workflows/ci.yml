@@ -74,7 +74,7 @@ jobs:
             targets: regression uart-baud
           - name: Quick start and UART block tests
             id: uart
-            targets: sim uart-stp uart-stream
+            targets: sim uart-stp uart-fifo uart-stream
           - name: Boot and QSPI
             id: boot
             targets: boot boot-real qspi-modes qspi-err

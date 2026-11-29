@@ -77,6 +77,7 @@ add_files ../rtl/bus/axi4_to_axilite_bridge.sv
 add_files ../rtl/bus/periph_decoder.sv
 
 # Peripheraller
+add_files ../rtl/peripherals/uart_fifo.sv
 add_files ../rtl/peripherals/uart_axil.sv
 add_files ../rtl/peripherals/uart.v
 add_files ../rtl/peripherals/uart_rx.v
