@@ -221,7 +221,7 @@ FW = {
     },
     "qspi_fifo_err_test": {
         "title": "QSPI FIFO, flush and status error paths",
-        "purpose": "Proves the QSPI master's TX FIFO full and overflow detection, status clearing through CCR bit 31, TX and RX FIFO flush, register read-back, write-direction, command-only and x4 write transfers, the pop of a partly used last TX word, and that CCR and ADR writes while busy leave the running transfer unchanged. The RX underflow branch is documented as unreachable and not tested.",
+        "purpose": "Proves the QSPI master's TX FIFO full and overflow detection, status clearing through CCR bit 31, TX and RX FIFO flush, register read-back, write-direction, command-only and x4 write transfers, the pop of a partly used last TX word, that CCR and ADR writes while busy leave the running transfer unchanged, and that a DR read with the RX FIFO empty sets the EK-2 error code 0001.",
         "checks": [
             "TX overflow: after 64 DR writes tx_full is set with no error; a 65th write sets the error field to 0x2",
             "CCR bit 31 clears the error field and DONE",
@@ -231,7 +231,8 @@ FW = {
             "Write direction with address phase, write without address (FCR[4:3]=10), command only (0x06) and x4 write: each must finish with BUSY=0 and DONE=1, and the error field must be 0 where checked",
             "Partial last word: after a 2-byte write (WRR) the TX FIFO must be empty (before the fix the word stayed in the FIFO and went out as the first data of the next write)",
             "Writes while busy: during an 8-byte write, an ADR write and a CCR status-clear write are issued; BUSY must still be 1 after them, and after DONE, CCR must read 0x08070501, ADR 0x00ABCDEF and the TX FIFO must be empty",
-            'All 32 checks are counted; the golden file requires UART_0 output to contain "[QSPI-ERR] passed=32 failed=0  RESULT: PASS" (compared by the simulator, CPB 64, MAX_CYCLES 3000000)',
+            "RX underflow: after an RX flush and status clear, a DR read returns 0, sets the error field to 0x1 and leaves rx_empty set; CCR bit 31 clears the error field again",
+            'All 37 checks are counted; the golden file requires UART_0 output to contain "[QSPI-ERR] passed=37 failed=0  RESULT: PASS" (compared by the simulator, CPB 64, MAX_CYCLES 3000000)',
         ],
         "sources": ["sw/tests/qspi_fifo_err_test.c"],
         "dut": ["rtl/peripherals/qspi_master_axil.sv"],

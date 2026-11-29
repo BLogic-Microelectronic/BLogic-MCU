@@ -180,6 +180,7 @@ module qspi_master_axil (
     logic        cmd_tx_push;      // DR yazildi, TX FIFO push
     logic [31:0] cmd_tx_data;
     logic        cmd_rx_pop;       // DR okundu, RX FIFO pop
+    logic        cmd_rx_under;     // DR, RX FIFO bosken okundu (EK-2 STA hata 0001)
     logic        cmd_rx_flush;     // FCR[0]
     logic        cmd_tx_flush;     // FCR[1]
 
@@ -229,12 +230,15 @@ module qspi_master_axil (
             end
 
             // RX FIFO pop (DR okuma)
-            if (cmd_rx_pop && !cmd_rx_flush) begin
-                if (!rx_empty)
-                    rx_rd_ptr <= rx_rd_ptr + 1;
-                else
-                    sta_fifo_err <= 4'b0001;
-            end
+            // Pop yalniz okuma aninda RX doluysa kurulur (okunan veri o
+            // elemandir). Bos FIFO okumasi 0 dondurur, pop yapmaz ve EK-2
+            // STA[11:8] = 0001 hatasini kurar; eskiden bu dal pop'un
+            // icindeydi ve pop zaten !rx_empty ile kapili oldugu icin
+            // hic calismiyordu.
+            if (cmd_rx_pop && !cmd_rx_flush && !rx_empty)
+                rx_rd_ptr <= rx_rd_ptr + 1;
+            if (cmd_rx_under)
+                sta_fifo_err <= 4'b0001;
 
             // status temizle
             if (cmd_clr_sta) begin
@@ -576,8 +580,10 @@ module qspi_master_axil (
             s_axi_rvalid  <= 1'b0;
             s_axi_rdata   <= '0;
             cmd_rx_pop    <= 1'b0;
+            cmd_rx_under  <= 1'b0;
         end else begin
             cmd_rx_pop <= 1'b0;
+            cmd_rx_under <= 1'b0;
 
             if (s_axi_arvalid && !s_axi_arready)
                 s_axi_arready <= 1'b1;
@@ -593,7 +599,8 @@ module qspi_master_axil (
                     ADDR_ADR: s_axi_rdata <= qspi_adr;
                     ADDR_DR: begin
                         s_axi_rdata <= rx_empty ? 32'h0 : rx_fifo[rx_rd_ptr[FIFO_AW-1:0]];
-                        if (!rx_empty) cmd_rx_pop <= 1'b1;
+                        if (!rx_empty) cmd_rx_pop   <= 1'b1;
+                        else           cmd_rx_under <= 1'b1;
                     end
                     ADDR_STA: s_axi_rdata <= {20'd0, sta_fifo_err,
                                                tx_empty, tx_full,

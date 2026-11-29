@@ -716,7 +716,7 @@ QSPI_ERR_CPB ?= 64
 qspi-err:
 	rm -rf obj_dir build
 	@mkdir -p build/qspi_err
-	@printf '[QSPI-ERR] passed=32 failed=0  RESULT: PASS' > build/qspi_err/golden.txt
+	@printf '[QSPI-ERR] passed=37 failed=0  RESULT: PASS' > build/qspi_err/golden.txt
 	$(MAKE) -f Makefile.verilator sim FW_SRC=sw/tests/qspi_fifo_err_test.c \
 	    EXTRA_CFLAGS="-DQSPI_ERR_CPB=$(QSPI_ERR_CPB)" \
 	    SIM_PLUSARGS="+CPB=$(QSPI_ERR_CPB) \

@@ -23,11 +23,9 @@
      {20'd0, sta_fifo_err[3:0], tx_empty, tx_full, rx_empty, rx_full,
       2'd0, sta_busy, sta_done}
 
-   ERISILEMEZ YOL - test yazilmadi, bilerek:
-     :209  RX FIFO bosken pop -> sta_fifo_err = 4'b0001
-           Okuma tarafi (:555) cmd_rx_pop'u zaten "if (!rx_empty)" ile
-           kuruyor, dolayisiyla :209'daki else dalina hicbir zaman
-           girilemez. Olu kod; testle kapatilamaz.
+   RX FIFO bosken DR okumasi (EK-2 STA[11:8] = 0001): Kasim 2026'ya kadar
+     erisilemezdi (pop zaten !rx_empty ile kapiliydi); artik okuma yolu
+     ayri bir cmd_rx_under darbesiyle hatayi kurar - vaka 12.
    ============================================ */
 #include "../drivers/blogic_mcu.h"
 
@@ -41,6 +39,7 @@
 #define STA_ERR_SHIFT   8U
 #define STA_ERR_MASK    0xFU
 #define ERR_TX_OVF      0x2U        /* RTL:200 */
+#define ERR_RX_UNDER    0x1U        /* EK-2: bos RX FIFO okundu */
 
 /* CCR bit 31: status temizle (RTL:496). Bu bit setliyken cmd_start
    KURULMAZ (else-if), yani komut baslatmadan temizleme yapilir. */
@@ -244,14 +243,24 @@ int main(void) {
     kontrol("both words sent (tx_empty)", STA_TX_EMPTY, QSPI->STA & STA_TX_EMPTY);
     QSPI->CCR = CCR_CLR_STA;
 
+    /* ---------------------------------------------------------- vaka 12
+       EK-2 STA[11:8] = 0001: RX FIFO bosken DR okumasi. Okuma 0 dondurur,
+       FIFO'yu degistirmez ve hata kodunu kurar; CCR[31] temizler. */
+    uart_puts(UART0, "[12] DR read with the RX FIFO empty\n");
+    QSPI->FCR = FCR_RX_FLUSH;
+    QSPI->CCR = CCR_CLR_STA;
+    kontrol("no error before the read", 0U, sta_err());
+    kontrol("DR read while empty returns 0", 0U, QSPI->DR);
+    kontrol("err (RX underflow)", ERR_RX_UNDER, sta_err());
+    kontrol("RX FIFO still empty", STA_RX_EMPTY, QSPI->STA & STA_RX_EMPTY);
+    QSPI->CCR = CCR_CLR_STA;
+    kontrol("err cleared by CCR[31]", 0U, sta_err());
+
     uart_puts(UART0, "\n[QSPI-ERR] passed=");
     putu(gecen);
     uart_puts(UART0, " failed=");
     putu(kalan);
     uart_puts(UART0, (kalan == 0U) ? "  RESULT: PASS\n" : "  RESULT: FAIL\n");
-
-    uart_puts(UART0, "[QSPI-ERR] unreachable: RTL:209 RX underflow "
-                     "(cmd_rx_pop is already gated by !rx_empty)\n");
 
     while (1) { __asm__ volatile("nop"); }
     return 0;
