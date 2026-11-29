@@ -59,6 +59,9 @@ typedef struct {
     volatile uint32_t RDR;    /* 0x08 - alinan veri (RO) */
     volatile uint32_t TDR;    /* 0x0C - gonderilecek veri (RW) */
     volatile uint32_t CFG;    /* 0x10 - konfigurasyon (RW) */
+    volatile uint32_t RESERVED[5]; /* 0x14-0x24 - UART1'de STRM yazmaclari */
+    volatile uint32_t FSTA;   /* 0x28 - FIFO durumu (RO) */
+    volatile uint32_t FCTL;   /* 0x2C - FIFO kontrol (WO) */
 } UART_TypeDef;
 
 #define UART0   ((UART_TypeDef *) UART0_BASE)
@@ -68,6 +71,24 @@ typedef struct {
 #define UART_CFG_TX_START    (1U << 0)
 #define UART_CFG_RX_READY    (1U << 1)
 #define UART_CFG_TX_DONE     (1U << 2)
+
+/* UART FIFO (her iki UART, 16 bayt TX + 16 bayt RX).
+   TDR yazmasi TX FIFO'ya iter, CFG[1] = RX FIFO bos degil, RDR bastaki bayt,
+   CFG'ye bit1=0 yazmak ya da FCTL_RX_POP bastaki bayti atar. */
+#define UART_FIFO_DEPTH      16U
+#define UART_FSTA_TX_EMPTY   (1U << 0)
+#define UART_FSTA_TX_FULL    (1U << 1)
+#define UART_FSTA_RX_EMPTY   (1U << 2)
+#define UART_FSTA_RX_FULL    (1U << 3)
+#define UART_FSTA_TX_OVF     (1U << 4)   /* dolu FIFO'ya yazildi, bayt atildi */
+#define UART_FSTA_RX_OVR     (1U << 5)   /* RX FIFO doluyken bayt geldi, atildi */
+#define UART_FSTA_TX_BUSY    (1U << 6)   /* cerceve ya da stop uzatmasi suruyor */
+#define UART_FSTA_TX_LVL(v)  (((v) >> 8) & 0x1FU)
+#define UART_FSTA_RX_LVL(v)  (((v) >> 16) & 0x1FU)
+#define UART_FCTL_TX_FLUSH   (1U << 0)
+#define UART_FCTL_RX_FLUSH   (1U << 1)
+#define UART_FCTL_ERR_CLR    (1U << 2)
+#define UART_FCTL_RX_POP     (1U << 3)
 
 /* I2C master yazmaclari */
 typedef struct {
@@ -126,6 +147,40 @@ static inline void uart_puts(UART_TypeDef *uart, const char *s)
     }
 }
 
+
+/* FIFO'lu gonderim: yer acilana kadar bekler, TX_DONE'i beklemez.
+   CPB/STP degistirmeden once uart_tx_flush() cagrilmalidir. */
+static inline void uart_write(UART_TypeDef *uart, char c)
+{
+    while (uart->FSTA & UART_FSTA_TX_FULL);
+    uart->TDR = (uint32_t)(uint8_t)c;
+}
+
+static inline void uart_write_str(UART_TypeDef *uart, const char *s)
+{
+    while (*s) uart_write(uart, *s++);
+}
+
+/* TX FIFO bosalip son cerceve (stop bitleri dahil) bitene kadar bekle */
+static inline void uart_tx_flush(UART_TypeDef *uart)
+{
+    while ((uart->FSTA & (UART_FSTA_TX_EMPTY | UART_FSTA_TX_BUSY)) != UART_FSTA_TX_EMPTY);
+}
+
+/* RX FIFO'da bekleyen bayt sayisi */
+static inline uint32_t uart_rx_count(UART_TypeDef *uart)
+{
+    return UART_FSTA_RX_LVL(uart->FSTA);
+}
+
+/* FIFO'dan bir bayt al (bekler); CFG'ye dokunmaz, TX bayraklari korunur */
+static inline char uart_read(UART_TypeDef *uart)
+{
+    while (uart->FSTA & UART_FSTA_RX_EMPTY);
+    char c = (char)(uart->RDR & 0xFFU);
+    uart->FCTL = UART_FCTL_RX_POP;
+    return c;
+}
 
 /* UART'tan bir byte al (polling).
    DUZELTME (13 Agu): RDR okumak RX bayragini DUSURMUYORDU (uart_axil.sv:197

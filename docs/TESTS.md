@@ -34,7 +34,7 @@ Log: `obj_dir_uart_stp/uart_stp_run.log`
 
 ### uart-stream: UART_1 stream DMA
 
-Proves that the UART_1 stream block writes received bytes into memory through its AXI4 master as correct little-endian words, handles partial words, register locking, abort and restart, keeps its completion interrupt pending until software clears it, still works as an ordinary UART when the DMA is idle, and transmits 1, 1.5 or 2 stop bits as selected by STP.
+Proves that the UART_1 stream block writes received bytes into memory through its AXI4 master as correct little-endian words, handles partial words, register locking, abort and restart, keeps its completion interrupt pending until software clears it, still works as an ordinary UART when the DMA is idle, transmits 1, 1.5 or 2 stop bits as selected by STP, and buffers bytes in its TX and RX FIFOs, which the DMA bypasses.
 
 Run: make uart-stream
 
@@ -48,13 +48,38 @@ Checks:
 - Scenario D, ABORT after 3 of 8 bytes: BUSY clears within 1000 status reads, DONE is not set and no IRQ is raised; a new 4-byte transfer then completes correctly and the aborted region still reads 0xAAAAAAAA.
 - Scenario E, DMA idle: a received byte 0x5A sets CFG[1] and is read from RDR, and a byte written to TDR completes with CFG[2] set.
 - Scenario F, UART_1 stop bits: for STP = 0, 1, 2 and 3 a byte 0xFF is sent and the cycles from the start edge to TX_DONE are measured; STP = 0 must give 10 bit times (within 8 cycles), STP = 1 half a bit more, STP = 2 one bit more, and STP = 3 the same as STP = 2 (within 4 cycles).
-- Pass: the testbench prints TEST SUCCESS after all 6 scenarios; any $fatal, a DONE poll limit of 50000 reads or the 20 ms watchdog fails the run.
+- Scenario G, UART_1 FIFOs: FSTA reads 0x5 (both FIFOs empty); 5 bytes received with the DMA idle wait in the RX FIFO (level 5) and are read back in order through RDR and CFG = 0; with the DMA running, 4 bytes land in memory as 0xD3D2D1D0 and the RX FIFO stays empty; 4 TDR writes without polling leave 3 bytes queued with FSTA TX busy set, and CFG[2] sets only after all 4 frames, which go back to back (within 64 cycles of 4 frame times).
+- Pass: the testbench prints TEST SUCCESS after all 7 scenarios; any $fatal, a DONE poll limit of 50000 reads or the 20 ms watchdog fails the run.
 
 Test files: `verif/tb/uart_stream_tb.sv`
 
-Design files: `rtl/peripherals/uart_stream_axil.sv`, `rtl/peripherals/uart_tx.v`, `rtl/peripherals/uart_rx.v`
+Design files: `rtl/peripherals/uart_stream_axil.sv`, `rtl/peripherals/uart_fifo.sv`, `rtl/peripherals/uart_tx.v`, `rtl/peripherals/uart_rx.v`
 
 Log: `obj_dir_uart_stream/uart_stream_run.log`
+
+### uart-fifo: UART_0 TX and RX FIFOs
+
+Proves that UART_0 queues up to 16 bytes in each direction, sends queued bytes back to back, reports and drops overflows, and that the EK-2 register sequences (CFG[1] / RDR / CFG = 0 for reading, TDR / CFG[2] for sending) still work on top of the FIFOs.
+
+Run: make uart-fifo
+
+Checks:
+
+- The testbench is the AXI-Lite master of uart_axil, decodes every frame on TXD and drives 8N1 frames on RXD at CPB = 64.
+- Scenario A: after reset FSTA is 0x5 (TX and RX empty), CFG is 0 and the unmapped offset 0x14 reads 0.
+- Scenario B: 18 TDR writes without polling; FSTA shows the TX FIFO full with 16 bytes and TX overflow set, CFG[2] is clear while bytes are queued, CFG[2] sets only after the 17th frame, exactly 17 frames 0x30..0x40 are sent in order with valid stop bits and at most one frame time plus 4 clocks from start to start, and FCTL[2] clears the overflow flag.
+- Scenario C: 20 bytes arrive without CPU reads; FSTA shows the RX FIFO full with 16 bytes and RX overrun set; 16 rounds of CFG[1] = 1, RDR read, CFG = 0 return 0xA0..0xAF in order; afterwards CFG[1] is clear, the levels are 0, RDR still reads 0xAF and FCTL[2] clears the overrun flag.
+- Scenario D: with 3 bytes received, an FCTL[3] write makes RDR show the second byte, and FCTL[1] empties the RX FIFO.
+- Scenario E: 5 TDR writes followed by FCTL[0]; the TX FIFO is empty at once and only the frame already on the line (0x61) is sent.
+- Scenario F, the EK-2 example sequence of teknotest/sw/src/helloworld.c: TDR = 'R', CFG |= 1, wait for CFG[2], CFG &= ~4 (CFG[0] must have auto-cleared); an 'A' received, wait for CFG[1], CFG &= ~2, then RDR must read 'A' and CFG 0, with 'R' sent exactly once.
+- The bound functional coverage module (verif/sva/uart_func_cov.sv) checks the CFG[0] auto-clear after every TX done.
+- Pass: the testbench prints TEST SUCCESS after all 6 scenarios; any failed check stops the run with $fatal, as does the 20 ms watchdog.
+
+Test files: `verif/tb/uart_fifo_tb.sv`, `verif/sva/uart_func_cov.sv`
+
+Design files: `rtl/peripherals/uart_axil.sv`, `rtl/peripherals/uart_fifo.sv`, `rtl/peripherals/uart_tx.v`, `rtl/peripherals/uart_rx.v`
+
+Log: `obj_dir_uart_fifo/uart_fifo_run.log`
 
 ### boot: Boot from QSPI flash
 
@@ -805,14 +830,15 @@ Checks:
 - STRM_ADDR (0x37000) and STRM_LEN (8) must read back the written values
 - After STRM_CTRL start and 8 bytes 0xA0..0xA7 sent, STRM_STAT.DONE must set within the timeout, the received count (STRM_STAT bits 31:16) must be 8, BUSY must be 0, and AI SRAM must hold 0xA3A2A1A0 and 0xA7A6A5A4
 - Abort: with LEN=16, start, 4 bytes, then STRM_CTRL=2, BUSY must drop within the timeout and DONE must stay 0
+- FIFO: with the DMA idle, 12 bytes 0xE0..0xEB are written with uart_write (waiting only for TX FIFO space) and uart_tx_flush; the RX FIFO level must reach 12 within the timeout with no overflow flag in FSTA, uart_read must return the 12 bytes in order and the RX FIFO must then be empty
 - The irq 18 level is not checked by the firmware (it is only reported; the interrupt functional coverage counter observes its rising edge); make uart-stream checks that it stays pending and is cleared by STRM_CTRL[2]
 - Only if all checks pass does the firmware print "[STRM] PASS" and "Hello World from BLogic MCU!\n" (compared by the simulator); make soc-strm also requires result=PASS in result.log
 
-Registers: `UART1.CPB`, `UART1.STP`, `UART1.TDR`, `UART1.CFG`, `UART1.RDR`, `UART1.STRM_ADDR`, `UART1.STRM_LEN`, `UART1.STRM_CTRL`, `UART1.STRM_STAT`, `UART0.CPB`, `UART0.TDR`, `UART0.CFG`
+Registers: `UART1.CPB`, `UART1.STP`, `UART1.TDR`, `UART1.CFG`, `UART1.RDR`, `UART1.STRM_ADDR`, `UART1.STRM_LEN`, `UART1.STRM_CTRL`, `UART1.STRM_STAT`, `UART1.FSTA`, `UART1.FCTL`, `UART0.CPB`, `UART0.TDR`, `UART0.CFG`
 
 Test files: `sw/tests/uart1_strm_test.c`, `verif/tb/sim_main.cpp`
 
-Design files: `rtl/peripherals/uart_stream_axil.sv`, `rtl/peripherals/uart_tx.v`, `rtl/peripherals/uart_rx.v`, `rtl/ai_accelerator/ai_sram_arbiter.sv`, `rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv`
+Design files: `rtl/peripherals/uart_stream_axil.sv`, `rtl/peripherals/uart_fifo.sv`, `rtl/peripherals/uart_tx.v`, `rtl/peripherals/uart_rx.v`, `rtl/ai_accelerator/ai_sram_arbiter.sv`, `rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv`
 
 ### ai_sw_reference: Accelerator versus software inference (speed-up)
 

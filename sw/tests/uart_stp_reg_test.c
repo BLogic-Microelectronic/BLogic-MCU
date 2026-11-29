@@ -26,14 +26,17 @@ int main(void) {
 
     // Faz 1: +1 stop bit (STP[1]=1)
     UART0->STP = 2U;
-    // tx_pending yolu: DONE beklerken her turda TDR yaz - en az biri
-    // uzatma penceresine (stp_hold) denk gelir, byte tamponlanip
-    // uzatma sonunda tx_pending_fire ile kendiliginden gonderilir
+    // TX FIFO yolu: 'S' gonderilirken kuyrukta bekleyen 3 bayt her
+    // cerceveden sonraki uzatma penceresini (stp_hold) bekleyip arka arkaya
+    // cikar. DONE yalniz kuyruk bosalinca kalkar. (FIFO oncesi bu faz DONE
+    // beklerken TDR'ye surekli yaziyordu; FIFO ile o dongu kuyrugu hic
+    // bosaltmaz ve DONE hic gelmez.)
     UART0->TDR = (uint32_t)'S';
+    UART0->TDR = (uint32_t)'P';
+    UART0->TDR = (uint32_t)'P';
+    UART0->TDR = (uint32_t)'P';
     UART0->CFG = UART_CFG_TX_START;
-    while (!(UART0->CFG & UART_CFG_TX_DONE)) { UART0->TDR = (uint32_t)'P'; }
-    UART0->CFG = 0U;
-    while (!(UART0->CFG & UART_CFG_TX_DONE)) { }   // tamponlanan 'P' bitsin
+    while (!(UART0->CFG & UART_CFG_TX_DONE)) { }
     UART0->CFG = 0U;
     tx_drain();
     uart_puts(UART0, "[UART-STP] faz1: STP=2 (+1 bit)\n");

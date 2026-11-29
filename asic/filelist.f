@@ -108,6 +108,7 @@
 ../rtl/bus/soc_axi_interconnect.sv
 ../rtl/bus/axi4_to_axilite_bridge.sv
 ../rtl/bus/periph_decoder.sv
+../rtl/peripherals/uart_fifo.sv
 ../rtl/peripherals/uart_axil.sv
 ../rtl/peripherals/uart.v
 ../rtl/peripherals/uart_rx.v

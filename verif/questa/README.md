@@ -120,7 +120,8 @@ Flow details that matter for Questa (all measured on 10.7c, 6 September 2026):
 | `jtag_sim` | `jtag-sim` | `jtag_smoke_tb` | `fw/jtag_sim` | riscv-dbg TAP bit-banged from the testbench, 17 stages |
 | `jtag_bridge_sim` | `jtag-bridge-sim` | `axi_dm_slave_tb` | `.` | `axi_dm_slave` unit testbench with the real `dm_top` |
 | `uart_stp` | `uart-stp` | `uart_stp_tb` | `.` | stop bits 1 / 1.5 / 2 on the bare UART block |
-| `uart_stream` | `uart-stream` | `uart_stream_tb` | `.` | UART_1 stream DMA, scenarios A-E |
+| `uart_fifo` | `uart-fifo` | `uart_fifo_tb` | `.` | UART_0 TX/RX FIFOs, scenarios A-F |
+| `uart_stream` | `uart-stream` | `uart_stream_tb` | `.` | UART_1 stream DMA, stop bits and FIFOs, scenarios A-G |
 | `ai` | `ai` | `ai_accel_tb` | `.` | standalone accelerator, 6 scenarios + 40-sample batch |
 | `uart_hello` | `regression` (UART 115200) | `questa_soc_tb` | `fw/uart_hello` | firmware built with `-DCPB_VAL=434` |
 | `uart_hello_1m` | `regression` (UART 1 Mbps) | `questa_soc_tb` | `fw/uart_hello_1m` | `-DCPB_VAL=50`, `+CPB=50` |
@@ -227,6 +228,7 @@ file, e.g. `set QUESTA_WAVE_EXTRA=/questa_soc_tb/dut/i_uart_0/*` before
 | Test | Verdict | Wall time |
 |---|---|---|
 | `uart_stp` | `*** TEST SUCCESS ***` | 3 s |
+| `uart_fifo` | `*** TEST SUCCESS ***` | not measured |
 | `uart_stream` | `*** TEST SUCCESS ***` | 2 s |
 | `jtag_bridge_sim` | `*** TEST SUCCESS ***` (6/6) | 3 s |
 | `ai` | `[ADIM E] PASS` (6/6 scenarios) | 17 s |

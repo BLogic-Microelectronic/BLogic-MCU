@@ -15,7 +15,7 @@
 // ============================================
 #include "../drivers/blogic_mcu.h"
 
-// stream DMA yazmaclari (uart_stream_axil.sv; UART_TypeDef 0x00-0x10'u kapsar)
+// stream DMA yazmaclari (uart_stream_axil.sv; UART_TypeDef 0x14-0x24 araligini RESERVED birakir)
 #define STRM_SADR (*(volatile uint32_t *)(UART1_BASE + 0x14U))
 #define STRM_SLEN (*(volatile uint32_t *)(UART1_BASE + 0x18U))
 #define STRM_SCTL (*(volatile uint32_t *)(UART1_BASE + 0x1CU))
@@ -94,6 +94,29 @@ int main(void) {
       if (tmo == 0U) { uart_puts(UART0, "[STRM] FAIL: busy did not drop after abort\n"); ok = 0U; }
       else if ((STRM_SSTA & SSTA_DONE) != 0U) { uart_puts(UART0, "[STRM] FAIL: done set on abort\n"); ok = 0U; }
       else { uart_puts(UART0, "[STRM] abort: busy dropped, done=0, no interrupt\n"); }
+    }
+
+    // ---- Faz D: TX/RX FIFO - DMA kapali, 12 bayt poll'suz gonderilir,
+    // loopback hepsini RX FIFO'ya biriktirir, sonra sirayla okunur ----
+    UART1->FCTL = UART_FCTL_RX_FLUSH | UART_FCTL_ERR_CLR;
+    for (uint32_t i = 0U; i < 12U; i++) { uart_write(UART1, (char)(0xE0U + i)); }
+    uart_tx_flush(UART1);
+    { uint32_t tmo = 200000U;
+      while ((uart_rx_count(UART1) < 12U) && (tmo != 0U)) { tmo--; }
+      uint32_t fsta = UART1->FSTA;
+      if (tmo == 0U) { uart_puts(UART0, "[STRM] FAIL: RX FIFO did not collect 12 bytes\n"); ok = 0U; }
+      else if ((fsta & (UART_FSTA_RX_OVR | UART_FSTA_TX_OVF)) != 0U) { uart_puts(UART0, "[STRM] FAIL: FIFO overflow flag\n"); ok = 0U; }
+      else {
+          uint32_t good = 1U;
+          for (uint32_t i = 0U; i < 12U; i++) {
+              if ((uint8_t)uart_read(UART1) != (uint8_t)(0xE0U + i)) { good = 0U; }
+          }
+          if ((good == 0U) || ((UART1->FSTA & UART_FSTA_RX_EMPTY) == 0U)) {
+              uart_puts(UART0, "[STRM] FAIL: RX FIFO order\n"); ok = 0U;
+          } else {
+              uart_puts(UART0, "[STRM] FIFO: 12 bytes sent without polling and read back in order\n");
+          }
+      }
     }
 
     if (ok != 0U) {

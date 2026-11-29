@@ -81,6 +81,7 @@ VERILOG_FILES:
   - dir::../../../rtl/bus/soc_axi_interconnect.sv
   - dir::../../../rtl/bus/axi4_to_axilite_bridge.sv
   - dir::../../../rtl/bus/periph_decoder.sv
+  - dir::../../../rtl/peripherals/uart_fifo.sv
   - dir::../../../rtl/peripherals/uart_axil.sv
   - dir::../../../rtl/peripherals/uart.v
   - dir::../../../rtl/peripherals/uart_rx.v
