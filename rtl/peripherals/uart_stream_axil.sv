@@ -426,6 +426,8 @@ module uart_stream_axil #(
     // Bu baytın transferin son baytı olup olmadığı
     wire last_byte    = (bytes_left == 32'd1);
     wire flush_now    = rx_valid && dma_busy && (bcnt == 2'd3 || last_byte);
+    // packer bu cevrimde word'u gercekten kuyruga veriyor mu (asagidaki RX blogu ile ayni kosul)
+    wire flush_take   = flush_now && !abort_req && (bytes_left != 32'd0);
 
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if (!rst_ni) begin
@@ -501,7 +503,10 @@ module uart_stream_axil #(
                 M_AW:   if (m_axi_awready && m_axi_wready) mst <= M_B;
                 M_B:    if (m_axi_bvalid) begin
                             mst        <= M_IDLE;
-                            wr_pending <= 1'b0;
+                            // Ayni cevrimde yeni word kuyruga girdiyse (flush_take)
+                            // bekleyen bayragi silinmez; eskiden bu atama packer'in
+                            // wr_pending <= 1'ini eziyor ve o word kayboluyordu.
+                            if (!flush_take) wr_pending <= 1'b0;
                             strm_addr  <= strm_addr + 32'd4;  // sonraki word
                         end
                 default: mst <= M_IDLE;

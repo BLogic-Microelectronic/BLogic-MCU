@@ -37,7 +37,7 @@ mkdir -p build/asic
 # cdc_2phase_clearable.sv:260 "too many arguments provided to function-like macro").
 # ASIC_SRAM_MACRO yalniz ASIC_SRAM=1 ile (varsayilan davranissal SRAM -> $memrd kontrolu).
 YS_CMD="yosys -m slang -p \"read_slang --keep-hierarchy -DSYNTHESIS -DBOOTROM_CONTENT \
-   -DJTAG_DEBUG -DFC1_FIX -DI2C_SDA_SYNC $MACRO_DEF \
+   -DJTAG_DEBUG -DFC1_FIX -DI2C_SDA_SYNC -DRST_SYNC $MACRO_DEF \
    -Irtl/debug/vendor/common_cells_v1.38.0/include \
    -Irtl/asic \
    -Irtl/core/cv32e40p/rtl/include \

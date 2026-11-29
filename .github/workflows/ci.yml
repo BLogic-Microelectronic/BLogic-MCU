@@ -83,7 +83,7 @@ jobs:
             targets: i2c-sys i2c-master soc-timer soc-strm
           - name: AI accelerator
             id: ai
-            targets: ai soc-ai soc-ai-irq ai-uart-load
+            targets: ai ai-arb soc-ai soc-ai-irq soc-ai-strm ai-uart-load
           - name: AI performance (HW vs SW)
             id: perf
             targets: soc-perf

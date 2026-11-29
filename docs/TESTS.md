@@ -57,6 +57,30 @@ Design files: `rtl/peripherals/uart_stream_axil.sv`, `rtl/peripherals/uart_fifo.
 
 Log: `obj_dir_uart_stream/uart_stream_run.log`
 
+### ai-arb: AI SRAM arbiter
+
+Proves that the AI SRAM arbiter changes owner only between transactions, so every write and read response goes to the master that issued it, that the stream DMA can write while the accelerator is running, and that the CPU still waits while the accelerator or the stream owns the SRAM.
+
+Run: make ai-arb
+
+Checks:
+
+- ai_sram_arbiter drives the real axi_sram_wrapper (REG_RDATA = 1, as in the SoC); the CPU, accelerator and stream masters are testbench tasks, each with at most one transaction in flight; every read is compared with a model memory and every transaction has a 4000-cycle timeout
+- A monitor fails the run if a B or R response reaches a master that has no transaction pending (misrouting)
+- A: CPU write and read with both other masters idle
+- B, the race in DOCUMENTATION.md 5.7 item 12: the stream write's B response is held for 6 cycles, and in the cycle after its AW handshake ai_active rises and the accelerator writes and reads; the B response must go to the stream and the accelerator's write and reads must complete with correct data
+- C: a CPU read is in flight (RREADY held low for 8 cycles) when ai_active rises; the R response must go to the CPU with its own data, then the accelerator's write and read complete
+- D: with ai_active high a CPU read must not complete until the accelerator has finished 6 writes and ai_active falls (at least 40 cycles)
+- E: the accelerator does 40 back-to-back write/read pairs while the stream issues 6 writes; each stream write must complete within 16 cycles
+- F: random ai_active / strm_active windows of 5 to 60 cycles, 1000 transactions per master in separate address regions, random BREADY delays for the stream; every read must match the model, and the final contents of the accelerator and stream regions must match when read by the CPU
+- Pass: the testbench prints TEST SUCCESS only with 0 errors and 0 misrouted responses; a global watchdog of 400,000 cycles fails the run
+
+Test files: `verif/tb/ai_sram_arb_tb.sv`
+
+Design files: `rtl/ai_accelerator/ai_sram_arbiter.sv`, `rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv`
+
+Log: `obj_dir_ai_arb/ai_sram_arb_run.log`
+
 ### uart-hispeed: UART_0 divider and high baud rates
 
 Proves that every UART bit lasts exactly CPB clocks (baud = f_clk / CPB, as in EK-2) from 115,207 baud down to the 8-clock minimum of 6.25 Mbps at 50 MHz, that transmit and receive work at each setting with a 2 % clock difference to the other end, and that the receiver flags framing errors and ignores short glitches.
@@ -899,6 +923,27 @@ Registers: `UART1.CPB`, `UART1.STP`, `UART1.TDR`, `UART1.CFG`, `UART1.RDR`, `UAR
 Test files: `sw/tests/uart1_strm_test.c`, `verif/tb/sim_main.cpp`
 
 Design files: `rtl/peripherals/uart_stream_axil.sv`, `rtl/peripherals/uart_fifo.sv`, `rtl/peripherals/uart_tx_core.sv`, `rtl/peripherals/uart_rx_core.sv`, `rtl/ai_accelerator/ai_sram_arbiter.sv`, `rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv`
+
+### ai_strm_conc_test: Inference and UART_1 stream DMA at the same time
+
+Proves that the AI accelerator and the UART_1 stream DMA can share the AI SRAM: a 256-byte stream transfer runs while an inference is in progress, every byte lands in memory and the inference result is unchanged. With the old arbiter the stream could not write while the accelerator owned the SRAM and 255 of the 256 bytes were lost. The simulator connects UART_1 TX back to RX.
+
+Run: make soc-ai-strm
+
+Checks:
+
+- The DMA buffer at 0x37000 (outside the accelerator's region, which ends at 0x35A5B) is filled with 0xFFFFFFFF and a sentinel word 0xA5A5A5A5 is written after it
+- STRM_ADDR = 0x37000, STRM_LEN = 256, start; 256 pattern bytes ((i * 37) xor 0x5A) are written to UART_1 with uart_write (CPB 50, 1 Mbps); after the 9th byte CTRL.START starts an inference on the preloaded yes_real input, and STATUS.BUSY must read 1 right after
+- STRM_STAT.DONE must set within the timeout, and the accelerator must still be busy at that moment, so all 256 bytes arrived during the inference
+- STATUS.DONE must set within the timeout and STATUS.RESULT must be 2 (yes)
+- All 256 bytes in the DMA buffer must equal the pattern and the sentinel word must be unchanged
+- Only if all checks pass does the firmware print "[AI-STRM] PASS" and "Hello World from BLogic MCU!\n" (compared by the simulator); make soc-ai-strm also requires result=PASS in result.log
+
+Registers: `UART1.CPB`, `UART1.TDR`, `UART1.FSTA`, `UART1.STRM_ADDR`, `UART1.STRM_LEN`, `UART1.STRM_CTRL`, `UART1.STRM_STAT`, `AI.CTRL`, `AI.STATUS`, `AI.DATA_ADDR`, `AI.OUT_ADDR`, `UART0.CPB`, `UART0.TDR`, `UART0.CFG`
+
+Test files: `sw/tests/ai_strm_conc_test.c`, `verif/tb/sim_main.cpp`
+
+Design files: `rtl/ai_accelerator/ai_sram_arbiter.sv`, `rtl/ai_accelerator/ai_accelerator.sv`, `rtl/peripherals/uart_stream_axil.sv`, `rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv`
 
 ### ai_sw_reference: Accelerator versus software inference (speed-up)
 

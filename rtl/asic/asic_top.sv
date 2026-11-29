@@ -8,7 +8,8 @@
 // asic_top.sv  -  ASIC ust seviye sarmalayici
 // ============================================
 // fpga_top'in ASIC karsiligi: MMCM/BUFG/IOBUF yok.
-// - clk_i / rst_ni dogrudan pad'lerden gelir (saat uretimi pad-ring/harici)
+// - clk_i dogrudan pad'den gelir (saat uretimi pad-ring/harici); rst_ni pad'i
+//   burada 2 flop ile senkronlanir (asenkron assert, senkron release)
 // - QSPI SCLK duz cikis (registered, ic saat degil)
 // - I2C open-drain surusu pad hucresinde yapilir (i2c_sda_oe_o -> OD pad)
 // - SRAM'ler ASIC_SRAM_MACRO tanimiyla (asic/filelist.f) axi_sram_wrapper
@@ -51,6 +52,29 @@ module asic_top (
 `endif
 );
 
+    // Reset senkronizoru (fpga_top ile ayni yapi). Pad'deki rst_ni dusunce
+    // tum tasarim hemen (asenkron) resetlenir; kalkisi ise clk_i'ye gore iki
+    // flop gecikir, boylece hicbir flop reset kalkisini saat kenarina yakin
+    // gormez (recovery/removal). Eskiden rst_ni pad'den dogrudan binlerce
+    // flobun asenkron reset pinine gidiyordu ve senkronizasyon cip disina
+    // birakilmisti. SDC'deki 'set_false_path -from rst_ni' artik yalniz bu
+    // iki flobun asenkron pinlerini kapsar; rst_sync_n agi zamanlanir.
+    // RST_SYNC teslim yapilandirmasinda ACIK (asic/filelist.f, config.yaml);
+    // ifdef yalniz izolasyon kaniti (make jtag-equiv): tanim yokken mantik
+    // eski teslim RTL'i ile birebir (rst_ni dogrudan soc_top'a).
+`ifdef RST_SYNC
+    logic rst_meta_n, rst_sync_n;
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+        if (!rst_ni) begin
+            rst_meta_n <= 1'b0;
+            rst_sync_n <= 1'b0;
+        end else begin
+            rst_meta_n <= 1'b1;
+            rst_sync_n <= rst_meta_n;
+        end
+    end
+`endif
+
     soc_top #(
         .BOOT_ADDR        (32'h0000_0000),
         .INSTR_SRAM_BYTES (8192),           // sartname sabiti
@@ -58,7 +82,11 @@ module asic_top (
         .CLK_FREQ_HZ      (50_000_000)
     ) i_soc (
         .clk_i        (clk_i),
+`ifdef RST_SYNC
+        .rst_ni       (rst_sync_n),
+`else
         .rst_ni       (rst_ni),
+`endif
         .uart_rxd_i   (uart_rxd_i),
         .uart_txd_o   (uart_txd_o),
         .uart1_rxd_i  (uart1_rxd_i),

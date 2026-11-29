@@ -25,6 +25,8 @@
 #                 kanit: make asic-top-sim, argmax==2)
 #   I2C_SDA_SYNC  rtl/soc_top.sv - i2c_sda_i icin 2FF senkronizator
 #                 (asic/README 9.9/3)
+#   RST_SYNC      rtl/asic/asic_top.sv - rst_ni reset kalkis senkronizoru, 2FF
+#                 (29 Kasim 2026; asic/README 9.9/10)
 #
 # Beklenen diff'i bilerek guncellemek: bash scripts/jtag_define_off_equiv.sh --kaydet
 

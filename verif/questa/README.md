@@ -122,6 +122,7 @@ Flow details that matter for Questa (all measured on 10.7c, 6 September 2026):
 | `jtag_bridge_sim` | `jtag-bridge-sim` | `axi_dm_slave_tb` | `.` | `axi_dm_slave` unit testbench with the real `dm_top` |
 | `uart_stp` | `uart-stp` | `uart_stp_tb` | `.` | stop bits 1 / 1.5 / 2 on the bare UART block |
 | `uart_fifo` | `uart-fifo` | `uart_fifo_tb` | `.` | UART_0 TX/RX FIFOs, scenarios A-F |
+| `ai_arb` | `ai-arb` | `ai_sram_arb_tb` | `.` | AI SRAM arbiter, owner changes only between transactions, 6 scenarios |
 | `uart_hispeed` | `uart-hispeed` | `uart_hispeed_tb` | `.` | UART_0 divider, 115200 baud to 6.25 Mbps |
 | `uart_stream` | `uart-stream` | `uart_stream_tb` | `.` | UART_1 stream DMA, stop bits and FIFOs, scenarios A-G |
 | `ai` | `ai` | `ai_accel_tb` | `.` | standalone accelerator, 6 scenarios + 40-sample batch |
@@ -231,6 +232,7 @@ file, e.g. `set QUESTA_WAVE_EXTRA=/questa_soc_tb/dut/i_uart_0/*` before
 |---|---|---|
 | `uart_stp` | `*** TEST SUCCESS ***` | 3 s |
 | `uart_fifo` | `*** TEST SUCCESS ***` | not measured |
+| `ai_arb` | `*** TEST SUCCESS ***` | not measured |
 | `uart_hispeed` | `*** TEST SUCCESS ***` | not measured |
 | `uart_stream` | `*** TEST SUCCESS ***` | 2 s |
 | `jtag_bridge_sim` | `*** TEST SUCCESS ***` (6/6) | 3 s |

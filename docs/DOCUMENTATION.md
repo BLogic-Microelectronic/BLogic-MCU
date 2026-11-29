@@ -205,7 +205,7 @@ UART_1 has these additional registers for the stream DMA into the AI SRAM (`uart
 | `0x08` | `DATA_ADDR` | Input feature vector base in AI SRAM |
 | `0x0C` | `OUT_ADDR` | Result word in AI SRAM: one INT32 holding the argmax (0..3); the four FC logits stay inside the accelerator (`STATUS[7:4]` carries the same argmax) |
 
-> **Software rule (not enforced in hardware):** write `CTRL.START` only while the UART_1 stream DMA is idle (`STRM_STAT` bit 0 = 0, UART_1 offset `0x20`, `uart_stream_axil.sv:217`), and do not rewrite `DATA_ADDR` / `OUT_ADDR` while `STATUS.BUSY` = 1 — the accelerator reads them live (`ai_accelerator.sv:634, 884`). Reason: §5.7 item 12.
+> **Software rule:** do not rewrite `DATA_ADDR` / `OUT_ADDR` while `STATUS.BUSY` = 1 — the accelerator reads them live (`ai_accelerator.sv:634, 884`). `CTRL.START` may be written while the UART_1 stream DMA is running: since 29 November 2026 the AI SRAM arbiter changes owner only between transactions and lets a pending stream write in ahead of the accelerator (§5.7 item 12, `make ai-arb`, `make soc-ai-strm`). Keep the stream buffer outside the accelerator's region (`0x0003_0000` – `0x0003_5A5B` with the default addresses).
 
 ### 5.6 QSPI Master (`0x4000_0500`)
 
@@ -238,7 +238,7 @@ numbers in §13.8. "Specification" is `docs/2026_Çip_Tasarım_Yarışması_Şar
 | 9 | Result printing in the AI ISR | §4.2.2.2 (example design flow): the ISR reads the result and prints it over UART before returning to normal operation | The delivered demo firmware's ISR only reads `STATUS` and clears `DONE` (`sw/demo/demo_main.c:117-122`); the main loop prints the result as soon as the ISR has run (`demo_main.c:329-339`) | Keeping the ISR short lets the main loop keep draining UART_1's single-byte receive register while it prints (§12.6). The interrupt path itself is tested by `make soc-ai-irq` (§11.4) |
 | 10 | UART receive path | — (not specified) | Since November 2026 `uart_rxd_i` / `uart1_rxd_i` pass a 2-FF synchroniser in `uart_rx_core.sv`, like the GPIO inputs and I²C SDA; the start bit is re-checked half a bit after the falling edge, so a shorter low pulse is ignored. One sample per bit, at mid-bit, no majority vote | A byte whose stop bit is 0 is dropped and sets the sticky `FSTA[7]`; received bytes are kept in a 16-byte RX FIFO, and a byte that arrives while it is full is dropped and sets the sticky `FSTA[5]` (EK-2 defines a single-byte `RDR`). No receive error was seen in the board runs with the old receiver (2,000 / 2,000 jury-tool vectors over UART_1, §12.6) |
 | 11 | Address decoding and bus errors | — | Data port: every address that is not a peripheral (`[31:28]` = 4), an ISRAM write, the AI SRAM or the DM window goes to the Data SRAM, indexed by `[12:2]` (`soc_axi_interconnect.sv:196-203, 304, 444`) — a store to `0x0000_0000` overwrites DSRAM word `0x0002_0000` with an OKAY response. Instruction port: `[19:16]` = 0 → boot ROM, anything else → ISRAM (`:43, 111`). Peripherals: only `[11:8]` is decoded (`periph_decoder.sv:80-81`), so `0x4000_1000` aliases UART_0; slots 7-F answer DECERR / `0xDEADBEEF` (`:195, 220, 228`). AI SRAM: `0x0003_7800`-`0x0003_7FFF` lies past the 30 KB array (reads undefined, writes dropped; `sram_macro_bank.sv:65-67, 84`), `0x0003_8000`-`0x0003_FFFF` aliases `0x0003_0000` | No error reaches the core: `obi_to_axi.sv:206-222` ignores `b_resp` / `r_resp`, and the CV32E40P's OBI ports have no bus-error input (the instruction-side one is tied off, `cv32e40p_core.sv:454`). A wild pointer corrupts memory silently instead of trapping. The DM-window aliases are in §10.10 |
-| 12 | AI SRAM ownership | — | The arbiter switches the owner combinationally on the accelerator and stream busy levels, with no lock for a transaction in flight (`ai_sram_arbiter.sv:74-76, 112-122`; `soc_top.sv:610-611`); `CTRL.START` is not gated by the stream (`ai_accelerator.sv:939`). The CPU's own AI SRAM accesses stall while either master owns it | If START is written while the stream DMA waits for a write response, that response goes to the accelerator, the SRAM wrapper refuses further writes (`rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv:80`) and the accelerator stalls at its first write-back — recovery only by reset; stream bytes arriving meanwhile overwrite the DMA's one-word queue (`uart_stream_axil.sv:342-346`). Rule in §5.5. The delivered demo firmware never starts the stream DMA (it polls UART_1, §12.6) |
+| 12 | AI SRAM ownership | — | **Resolved 29 November 2026.** The arbiter used to switch the owner combinationally on the accelerator and stream busy levels, with no lock for a transaction in flight: if START was written while the stream DMA waited for a write response, the response went to the accelerator, the SRAM wrapper refused further writes and the accelerator stalled at its first write-back (recovery only by reset), and while the accelerator ran the stream could not write at all, so its one-word queue overflowed. Now the owner is a register that changes only when no write (AW to B) and no read (AR to R) is in flight; when a change is wanted, the current owner gets no new address handshakes until its transactions drain (`ai_sram_arbiter.sv`). With both active, a pending stream write goes first (one write per 4 bytes, so the accelerator loses a few cycles). The CPU's own AI SRAM accesses still stall while either master is active | `make ai-arb` (block level, 6 scenarios incl. the race, 3,000 random transactions, 0 misrouted responses; the old arbiter misroutes B and R responses and starves the stream) and `make soc-ai-strm` (256 stream bytes during one inference: 256 / 256 correct and argmax 2; the old arbiter lost 255 of 256 bytes). `uart_stream_axil.sv` also no longer drops a word when a write response and the next full word arrive in the same cycle |
 
 ---
 
@@ -300,7 +300,7 @@ numbers in §13.8. "Specification" is `docs/2026_Çip_Tasarım_Yarışması_Şar
 │   │   ├── bootrom.hex                   # Pre-built boot ROM image
 │   │   ├── flash_helloworld.hex          # Example payload image
 │   │   └── build.py
-│   ├── tests/                            # 30 standalone firmware tests (full list: §14)
+│   ├── tests/                            # 31 standalone firmware tests (full list: §14)
 │   │   ├── uart_hello.c, uart_loopback.c, uart_baud_sweep.c, uart_add_test.c
 │   │   ├── uart_stp_reg_test.c, uart1_strm_test.c, timer_irq_test.c
 │   │   ├── gpio_led_test.c, hello_blink.c, led_only.c, minimal_test.c
@@ -308,6 +308,7 @@ numbers in §13.8. "Specification" is `docs/2026_Çip_Tasarım_Yarışması_Şar
 │   │   ├── qspi_test.c, qspi_modes_test.c, qspi_fifo_err_test.c, qspi_rdpath_test.c
 │   │   ├── i2c_system_test.c, i2c_soc_test.c, csr_negatif_test.c
 │   │   ├── ai_micro_speech_test.c, ai_irq_test.c, ai_sw_reference.c, ai_sat_test.c
+│   │   ├── ai_strm_conc_test.c         # inference + UART_1 stream DMA together
 │   ├── demo/                             # Demo-day firmware + jury-tool integration (§12.6–12.7)
 │   │   ├── demo_main.c                   # firmware v2: two-UART harness flow + panel protocol
 │   │   ├── monitor_main.c                # line-oriented register/memory monitor for ad-hoc jury scenarios
@@ -336,6 +337,7 @@ numbers in §13.8. "Specification" is `docs/2026_Çip_Tasarım_Yarışması_Şar
 │   │   ├── i2c_master_tb.sv, i2c_system_tb.sv
 │   │   ├── uart_stp_tb.sv                # Stop-bit 1 / 1.5 / 2
 │   │   ├── uart_stream_tb.sv             # DMA → AI SRAM 5-scenario test
+│   │   ├── ai_sram_arb_tb.sv             # AI SRAM arbiter, 6 scenarios (make ai-arb)
 │   │   ├── jtag_smoke_tb.sv              # riscv-dbg TAP/DTM/DM, 17 stages (make jtag-sim)
 │   │   ├── jtag_openocd_tb.sv            # SimJTAG + DPI bridge for the OpenOCD/gdb demos
 │   │   ├── axi_dm_slave_tb.sv            # Debug-module bridge unit TB, 6 scenarios (make jtag-bridge-sim)
@@ -787,6 +789,8 @@ In the AI integration test alone, `414027` AXI-Lite transactions were validated 
 | `make uart-stream` | UART_1 DMA → AI SRAM, scenarios **A–G**: basic 16 B with pending interrupt and `STRM_CTRL[2]` clear · partial-word `wstrb` · busy `SADR` latch · mid-transfer ABORT + restart · DMA-off passthrough · UART_1 stop bits 1 / 1.5 / 2 · UART_1 RX/TX FIFO and the DMA bypassing the RX FIFO | **7 / 7 PASS** |
 | `make uart-hispeed` | UART_0 divider: for `CPB` 434, 217, 108, 54, 50, 33, 25, 17, 13, 10 and 8 (115,207 baud to 6.25 Mbps) and `CPB` 3 (runs at 8), the 9 bits of a 0x55 frame last exactly 9 × `CPB` clocks, 16 queued bytes are sent correctly, and 16 back-to-back bytes are received correctly with the sender's clock −2 / 0 / +2 % off; a stop bit of 0 sets `FSTA[7]` and stores nothing, a glitch shorter than half a bit is ignored | **12 / 12 settings PASS** |
 | `make uart-baud-fast` | The `uart-baud` firmware at SoC level at 2 Mbps (`CPB` 25), 2.94 Mbps (`CPB` 17) and 6.25 Mbps (`CPB` 8), decoded by the simulator's UART monitor | **3 / 3 phases PASS** |
+| `make ai-arb` | AI SRAM arbiter with the real SRAM wrapper and three testbench masters: idle CPU access · the §5.7 item 12 race (stream B pending when the accelerator starts) · a CPU read in flight when the accelerator starts · CPU waits while the accelerator is active · stream writes cut in within 16 cycles while the accelerator is busy · 3,000 random transactions; every read checked against a model, no response reaches a master without a pending request | **6 / 6 scenarios PASS, 0 misrouted** |
+| `make soc-ai-strm` | SoC firmware `ai_strm_conc_test.c`: a 256-byte UART_1 stream DMA (1 Mbps, loopback) runs while one inference is in progress; all bytes land in AI SRAM in order, the sentinel after the buffer is untouched, argmax = 2 | **PASS (256 / 256 bytes)** |
 | `make uart-fifo` | UART_0 TX/RX FIFO, scenarios **A–F**: reset `FSTA` · 18 `TDR` writes without polling (17 frames back to back, 18th dropped with `FSTA[4]`, `TX_DONE` only after the last frame) · 20 received bytes without reads (16 kept in order, `RX_FULL` and `FSTA[5]`, legacy `CFG[1]`/`RDR`/`CFG=0` read loop) · `FCTL` pop and RX flush · TX flush · the EK-2 example sequence of `teknotest/sw/src/helloworld.c` | **6 / 6 PASS** |
 
 <p align="center">
@@ -1395,6 +1399,7 @@ The custom AI Accelerator implements Google's **TensorFlow Lite Micro Speech "Ti
 | Standalone TB (6 scenarios: 2 real + 4 synthetic) | `make ai` | `[ADIM E] PASS — 6/6 senaryo` (tool output: "step E — 6/6 scenarios pass") |
 | SoC polling flow | `make soc-ai` | `[SOC-AI] PASS` (argmax = 2 → `yes`) |
 | SoC interrupt / ISR | `make soc-ai-irq` | `[SOC-AI-IRQ] PASS` (ISR fires exactly once, argmax 2, DONE cleared) |
+| Inference during a stream DMA | `make soc-ai-strm` | `[SOC-AI-STRM] PASS` (256 / 256 stream bytes, argmax 2) |
 | HW vs SW speedup | `make soc-perf` | `[SOC-PERF] PASS` — **21.0 ×** (459,016 vs 9,684,726 cycles, xPack GCC 13.2.0 `-O2`) |
 | EK-1 accuracy window | `make ai-batch1000` | **1000 / 1000 sample match**, `|acc_SW − acc_RTL| = 0` (full 10-point window) |
 | Requantize saturation rails | `make sim FW_SRC=sw/tests/ai_sat_test.c` | **PASS** — ±2³⁰ bias forces every conv output to the 0x7F / 0x80 rails, 2 × 1000 words verified word-by-word |
@@ -2190,7 +2195,7 @@ implementation — `asic/DDK_KARARLARI.md` items 8 and 10).
 | QSPI TX/RX FIFO depth | 64 words each | 64 words each — identical, no `ifdef` | `rtl/peripherals/qspi_master_axil.sv` (`FIFO_DEPTH = 64`) |
 | Boot ROM | synthesised `case` ROM, `BOOTROM_CONTENT` on | the same synthesised `case` ROM, `BOOTROM_CONTENT` on | no difference |
 | Clock source | 200 MHz LVDS → IBUFDS → MMCME2 → BUFG → 50 MHz | `clk_i` pad, no PLL/MMCM on chip; built at the 50 MHz PnR target (`design.sdc`, 20 ns), verified operating frequency **27.0 MHz** (`design_signoff.sdc`, 37 ns) | §12.2 vs `asic/constraints/design.sdc` / `design_signoff.sdc` |
-| Reset release | 2-FF release synchronizer in `fpga_top` (`rst_sync_n`) | `rst_ni` pad straight into `soc_top`; release synchronization is an integration requirement outside the macro | `asic/README.md` §9.6, §9.9/10 |
+| Reset release | 2-FF release synchronizer in `fpga_top` (`rst_sync_n`) | Same 2-FF release synchronizer in `asic_top` since 29 November 2026 (the delivered GDS predates it and had `rst_ni` straight into `soc_top`) | `asic/README.md` §9.6, §9.9/10 |
 | CPU clock gate | vendor `cv32e40p_sim_clock_gate.sv` (BUFGCE on the board) | `rtl/asic/cv32e40p_clock_gate_asic.sv` | §13.5 |
 | JTAG TAP access | Xilinx `BSCANE2` USER3/USER4 through the board USB-JTAG — no extra pins | 5 dedicated pads (`jtag_tck_i`, `jtag_tms_i`, `jtag_tdi_i`, `jtag_trst_ni`, `jtag_tdo_o`) | §12.1, §10.10 |
 | JTAG clock domain | BSCANE2 `jtag_tck`, 100 ns, 320 endpoints, WNS +94.976 ns | `jtag_tck` 100 ns, asynchronous clock group, `jtag_trst_ni` false path | §12.4 vs `asic/README.md` §9.6 |
@@ -2263,6 +2268,7 @@ All firmware tests live in `sw/tests/` and link against `sw/drivers/blogic_mcu.h
 | `csr_negatif_test.c` | Unmapped / read-only offset accesses across all peripherals (decode-default coverage) |
 | `ai_micro_speech_test.c` | SoC-level polling AI inference |
 | `ai_irq_test.c` | SoC-level **interrupt-driven** AI inference with ISR |
+| `ai_strm_conc_test.c` | Inference and UART_1 stream DMA at the same time (AI SRAM arbiter, `make soc-ai-strm`) |
 | `ai_multi_class_test.c` | All four classes in a single firmware |
 | `ai_uart_load_test.c` | BLG1-framed feature-vector load over UART_0 (jury input path) |
 | `ai_sat_test.c` | Requantize saturation rails (±2³⁰ bias → all conv outputs at 0x7F / 0x80) |

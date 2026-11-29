@@ -8,6 +8,12 @@
 # Makefile  -  ana derleme/test sarmali
 # ============================================
 
+# pipefail: 'sim | tee log' satirlarinda cikis kodu tee'nin degil sim'indir
+# (Makefile.verilator ile ayni). Eskiden $fatal ile cokmus bir TB'nin hatasi
+# tee'de kayboluyor, hedef yalniz sonraki grep'e kaliyordu.
+SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -c
+
 FW_SRC ?= sw/tests/uart_hello.c
 
 # Opsiyonel flag'leri Makefile.verilator'a ilet
@@ -22,7 +28,7 @@ ARCH_EXT ?= I M C
 # Ayri TB'leri coverage kosumuna dahil etmek icin: TBCOV=--coverage-line
 TBCOV ?=
 
-.PHONY: i2c-master demo-harness-sim demo-harness-dataset demo-harness-sim-dataset compile verilate sim regression boot ai soc-ai arch-test uvm test-all spike clean logs-clean help coverage lint asic-elab bootrom coverage-tb flash-image qspi-modes i2c-sys uart-baud uart-stp uart-stream ai-acc soc-perf soc-ai-irq soc-timer soc-strm ai-uart-load ai-uart-load-field uart-rx-bisect qspi-err boot-real asic-sram-sim asic-top-sim jtag-gates jtag-sim jtag-openocd-build jtag-openocd jtag-gdb jtag-board lint-fpga jtag-equiv jtag-bridge-sim jtag-cov questa-pack test-full
+.PHONY: i2c-master ai-arb soc-ai-strm demo-harness-sim demo-harness-dataset demo-harness-sim-dataset compile verilate sim regression boot ai soc-ai arch-test uvm test-all spike clean logs-clean help coverage lint asic-elab bootrom coverage-tb flash-image qspi-modes i2c-sys uart-baud uart-stp uart-stream ai-acc soc-perf soc-ai-irq soc-timer soc-strm ai-uart-load ai-uart-load-field uart-rx-bisect qspi-err boot-real asic-sram-sim asic-top-sim jtag-gates jtag-sim jtag-openocd-build jtag-openocd jtag-gdb jtag-board lint-fpga jtag-equiv jtag-bridge-sim jtag-cov questa-pack test-full
 
 compile:
 	$(MAKE) -f Makefile.verilator sw FW_SRC=$(FW_SRC)
@@ -104,6 +110,23 @@ uart-hispeed:
 	@grep -aq "TEST SUCCESS" $(UARTHS_DIR)/uart_hispeed_run.log \
 	    && echo "[UART-HISPEED] PASS: UART_0 at 115200 baud to 6.25 Mbps, exact CPB divider (log: $(UARTHS_DIR)/uart_hispeed_run.log)" \
 	    || { echo "[UART-HISPEED] FAIL (log: $(UARTHS_DIR)/uart_hispeed_run.log)"; exit 1; }
+
+# AI SRAM hakemi: CPU / AI / stream DMA, islem sonunda sahip degisimi
+AIARB_DIR = obj_dir_ai_arb
+ai-arb:
+	rm -rf $(AIARB_DIR)
+	verilator --binary $(TBCOV) --timing --top-module ai_sram_arb_tb \
+	    -Mdir $(AIARB_DIR) -o ai_sram_arb_sim \
+	    -Wno-fatal -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
+	    -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-MODDUP -Wno-PINMISSING -Wno-UNOPTFLAT \
+	    +incdir+rtl/bus/axi/include rtl/bus/axi/src/axi_pkg.sv rtl/bus/axi/src/axi_intf.sv \
+	    rtl/core/cv32e40p/rtl/axi_sram_wrapper.sv rtl/ai_accelerator/ai_sram_arbiter.sv \
+	    verif/tb/ai_sram_arb_tb.sv
+	cd $(AIARB_DIR) && ./ai_sram_arb_sim 2>&1 | tee ai_sram_arb_run.log
+	@python3 scripts/test_report.py ai-arb $(AIARB_DIR) --log $(AIARB_DIR)/ai_sram_arb_run.log || true
+	@grep -aq "TEST SUCCESS" $(AIARB_DIR)/ai_sram_arb_run.log \
+	    && echo "[AI-ARB] PASS: AI SRAM arbiter, owner changes only between transactions, 6 scenarios (log: $(AIARB_DIR)/ai_sram_arb_run.log)" \
+	    || { echo "[AI-ARB] FAIL (log: $(AIARB_DIR)/ai_sram_arb_run.log)"; exit 1; }
 
 # UART stream: DMA -> AI SRAM dogrulamasi
 UARTSTRM_DIR = obj_dir_uart_stream
@@ -194,6 +217,14 @@ soc-timer:
 	    || { echo "[SOC-TIMER] FAIL (log: logs/sim/timer_irq_test/)"; exit 1; }
 
 # UART_1 stream DMA: RX -> bellek + irq18 (sticky, covergroup bini)
+soc-ai-strm:
+	# Rebuild the model, so that RTL changes are picked up.
+	rm -rf obj_dir build
+	$(MAKE) -f Makefile.verilator sim FW_SRC=sw/tests/ai_strm_conc_test.c $(PASSTHROUGH)
+	@grep -q "^result=PASS" logs/sim/ai_strm_conc_test/result.log \
+	    && echo "[SOC-AI-STRM] PASS: inference and UART_1 stream DMA at the same time, 256 of 256 bytes, argmax correct (log: logs/sim/ai_strm_conc_test/)" \
+	    || { echo "[SOC-AI-STRM] FAIL (log: logs/sim/ai_strm_conc_test/)"; exit 1; }
+
 soc-strm:
 	# Rebuild the model, so that RTL changes are picked up.
 	rm -rf obj_dir build
@@ -775,6 +806,8 @@ test-all:
 	s=PASS; $(MAKE) soc-ai     || { s=FAIL; overall=1; }; \
 	p=PASS; $(MAKE) soc-perf   || { p=FAIL; overall=1; }; \
 	ir=PASS; $(MAKE) soc-ai-irq || { ir=FAIL; overall=1; }; \
+	aa=PASS; $(MAKE) ai-arb || { aa=FAIL; overall=1; }; \
+	as=PASS; $(MAKE) soc-ai-strm || { as=FAIL; overall=1; }; \
 	st=PASS; $(MAKE) soc-timer || { st=FAIL; overall=1; }; \
 	ss=PASS; $(MAKE) soc-strm  || { ss=FAIL; overall=1; }; \
 	c=PASS; $(MAKE) arch-test  || { c=FAIL; overall=1; }; \
@@ -801,6 +834,8 @@ test-all:
 	echo "  soc-ai           inference from C, polling             : $$s"; \
 	echo "  soc-perf         accelerator vs software speed-up      : $$p"; \
 	echo "  soc-ai-irq       inference with interrupt              : $$ir"; \
+	echo "  ai-arb           AI SRAM arbiter, 6 scenarios          : $$aa"; \
+	echo "  soc-ai-strm      inference + stream DMA together       : $$as"; \
 	echo "  soc-timer        timer and interrupt                   : $$st"; \
 	echo "  soc-strm         UART_1 stream in the SoC              : $$ss"; \
 	echo "  arch-test        riscv-arch-test $(ARCH_EXT) vs Spike         : $$c"; \
@@ -926,6 +961,8 @@ help:
 	@printf '%s\n' '  make ai                  Accelerator alone: 6 scenarios (2 recorded audio inputs, 4 synthetic), bit-exact'
 	@printf '%s\n' '  make soc-ai              One inference started from C, result read by polling'
 	@printf '%s\n' '  make soc-ai-irq          One inference, completion signalled by interrupt 17'
+	@printf '%s\n' '  make ai-arb              AI SRAM arbiter block test (owner changes between transactions)'
+	@printf '%s\n' '  make soc-ai-strm         Inference and UART_1 stream DMA at the same time'
 	@printf '%s\n' '  make soc-perf            Same inference on the accelerator and in software; writes verif/perf_summary.txt'
 	@printf '%s\n' '  make ai-uart-load        A feature vector sent over UART_0 is loaded and classified'
 	@printf '%s\n' '  make ai-acc              Regenerate the 40-sample accuracy check and report   (needs TensorFlow)'
