@@ -157,10 +157,39 @@ module soc_top #(
         .axi_mst(cpu_data_bus)
     );
 
+`ifdef XBAR_DECERR
+    // XBAR_DECERR: address guards between the bridges and the crossbar. A
+    // request outside the memory map never reaches the crossbar (no aliases):
+    // writes are dropped, reads return 0xDEADBEEF on the data port and 0 (an
+    // illegal instruction) on the instruction port. Details:
+    // rtl/bus/axi_addr_guard.sv, docs/XBAR_DECERR.md. Not in the delivered configuration.
+    AXI_BUS #(
+        .AXI_ADDR_WIDTH(32), .AXI_DATA_WIDTH(32),
+        .AXI_ID_WIDTH(4),    .AXI_USER_WIDTH(1)
+    ) cpu_instr_xbar(), cpu_data_xbar();
+`ifdef JTAG_DEBUG
+    localparam bit GUARD_HAS_DM = 1'b1;
+`else
+    localparam bit GUARD_HAS_DM = 1'b0;
+`endif
+    axi_addr_guard #(.IS_INSTR(1'b1), .INSTR_SRAM_BYTES(INSTR_SRAM_BYTES),
+                     .DATA_SRAM_BYTES(DATA_SRAM_BYTES), .HAS_DM(GUARD_HAS_DM))
+        i_guard_instr (.clk_i(clk_i), .rst_ni(sys_rst_n),
+                       .slv(cpu_instr_bus), .mst(cpu_instr_xbar));
+    axi_addr_guard #(.IS_INSTR(1'b0), .INSTR_SRAM_BYTES(INSTR_SRAM_BYTES),
+                     .DATA_SRAM_BYTES(DATA_SRAM_BYTES), .HAS_DM(GUARD_HAS_DM))
+        i_guard_data  (.clk_i(clk_i), .rst_ni(sys_rst_n),
+                       .slv(cpu_data_bus), .mst(cpu_data_xbar));
+`endif
+
     // AXI crossbar (ai_sram_mst arbiter'a girer)
     soc_axi_interconnect i_crossbar (
         .clk_i(clk_i), .rst_ni(sys_rst_n),
+`ifdef XBAR_DECERR
+        .cpu_instr_slv(cpu_instr_xbar), .cpu_data_slv(cpu_data_xbar),
+`else
         .cpu_instr_slv(cpu_instr_bus), .cpu_data_slv(cpu_data_bus),
+`endif
         .boot_rom_mst(boot_rom_bus), .instr_sram_mst(instr_sram_bus),
         .data_sram_mst(data_sram_bus), .ai_sram_mst(cpu_to_ai_sram_bus),
         .periph_mst(periph_bus)
