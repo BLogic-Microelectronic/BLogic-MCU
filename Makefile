@@ -208,6 +208,19 @@ soc-ai-irq:
 	    || { echo "[SOC-AI-IRQ] FAIL (log: logs/sim/ai_irq_test/)"; exit 1; }
 
 # Timer cevre birimi: sayma/reload/prescale + irq16 ISR akisi
+# XBAR_DECERR: address guards between the CPU bridges and the crossbar. The
+# model is built in its own obj_dir with the define and the guard source, so
+# the delivered model in obj_dir/ is untouched. Details: docs/XBAR_DECERR.md
+.PHONY: soc-addr-guard
+XBAR_DECERR_VLT := +define+XBAR_DECERR rtl/bus/axi_addr_guard.sv
+soc-addr-guard:
+	rm -rf obj_dir_xbar_decerr
+	$(MAKE) -f Makefile.verilator sim OBJ_DIR=obj_dir_xbar_decerr "VLT_EXTRA=$(XBAR_DECERR_VLT)" \
+	    FW_SRC=sw/tests/addr_guard_test.c $(PASSTHROUGH)
+	@grep -q "^result=PASS" logs/sim/addr_guard_test/result.log \
+	    && echo "[SOC-ADDR-GUARD] PASS: unmapped writes dropped, reads 0xDEADBEEF, unmapped fetch traps (log: logs/sim/addr_guard_test/)" \
+	    || { echo "[SOC-ADDR-GUARD] FAIL (log: logs/sim/addr_guard_test/)"; exit 1; }
+
 soc-timer:
 	# Rebuild the model, so that RTL changes are picked up.
 	rm -rf obj_dir build
@@ -956,6 +969,7 @@ help:
 	@printf '%s\n' '  make uart-stream         UART_1 stream DMA into the AI SRAM, stop bits and FIFOs, 7 scenarios (UART_1 testbench)'
 	@printf '%s\n' '  make soc-strm            UART_1 stream in the SoC, with interrupt 18'
 	@printf '%s\n' '  make soc-timer           Timer count, reload, prescaler and interrupt 16'
+	@printf '%s\n' '  make soc-addr-guard      XBAR_DECERR option: unmapped addresses no longer alias a memory'
 	@printf '%s\n' '  make i2c-sys             I2C master against an echo slave (write, read, NACK)'
 	@printf '%s\n' '  make i2c-master          I2C master block TB with a Fast-mode timing monitor'
 	@printf '%s\n' '  make qspi-modes          QSPI x1, x2 and x4 data phases and 4-byte addressing against a flash model'
