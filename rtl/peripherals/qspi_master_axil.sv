@@ -89,6 +89,12 @@ module qspi_master_axil (
         SPI_DUMMY, SPI_DATA_TX, SPI_DATA_RX, SPI_CS_DEASSERT, SPI_DONE
     } spi_state_t;
 
+`ifdef SAFE_FSM
+    // SAFE_FSM: sentez araci bu FSM'i yeniden kodlamasin (one-hot'a cevirmesin).
+    // Yeniden kodlamada RTL'deki default dali kaybolur; gecersiz bir duruma dusen
+    // FSM reset gelene kadar kilitli kalir. Ayrinti: docs/SAFE_FSM.md
+    (* fsm_encoding = "none" *)
+`endif
     spi_state_t  spi_state;
     logic [ 5:0] sclk_cnt;
     logic        sclk_reg;

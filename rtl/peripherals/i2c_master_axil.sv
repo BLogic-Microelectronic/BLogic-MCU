@@ -187,9 +187,21 @@ module i2c_master_axil #(
         S_IDLE, S_START, S_BITS, S_ACK, S_STOP
     } i2c_state_e;
 
+`ifdef SAFE_FSM
+    // SAFE_FSM: sentez araci bu FSM'i yeniden kodlamasin (one-hot'a cevirmesin).
+    // Yeniden kodlamada RTL'deki default dali kaybolur; gecersiz bir duruma dusen
+    // FSM reset gelene kadar kilitli kalir. Ayrinti: docs/SAFE_FSM.md
+    (* fsm_encoding = "none" *)
+`endif
     i2c_state_e state;
 
     logic [QW-1:0] q_cnt;
+`ifdef SAFE_FSM
+    // SAFE_FSM: sentez araci bu FSM'i yeniden kodlamasin (one-hot'a cevirmesin).
+    // Yeniden kodlamada RTL'deki default dali kaybolur; gecersiz bir duruma dusen
+    // FSM reset gelene kadar kilitli kalir. Ayrinti: docs/SAFE_FSM.md
+    (* fsm_encoding = "none" *)
+`endif
     logic [1:0] phase;
     logic [2:0] bit_cnt;
     logic [1:0] data_idx;     // 0..3: aktif veri bayti
