@@ -238,6 +238,26 @@ soc-ai-strm:
 	    && echo "[SOC-AI-STRM] PASS: inference and UART_1 stream DMA at the same time, 256 of 256 bytes, argmax correct (log: logs/sim/ai_strm_conc_test/)" \
 	    || { echo "[SOC-AI-STRM] FAIL (log: logs/sim/ai_strm_conc_test/)"; exit 1; }
 
+# BLOGIC_SYSINFO: read-only identity block in periph_decoder slot 0x7
+# (name "BLogic MCU" + SHA-256 of the design sources). 'make sysinfo'
+# regenerates the content after an RTL change, 'make sysinfo-check' fails
+# if it is stale, 'make soc-sysinfo' runs the firmware test on a model
+# built in its own obj_dir. Details: docs/SYSINFO.md
+.PHONY: sysinfo sysinfo-check soc-sysinfo
+sysinfo:
+	@python3 scripts/gen_sysinfo.py
+
+sysinfo-check:
+	@python3 scripts/gen_sysinfo.py --check
+
+soc-sysinfo: sysinfo-check
+	rm -rf obj_dir_sysinfo
+	$(MAKE) -f Makefile.verilator sim OBJ_DIR=obj_dir_sysinfo VLT_EXTRA=+define+BLOGIC_SYSINFO \
+	    FW_SRC=sw/tests/sysinfo_test.c $(PASSTHROUGH)
+	@grep -q "^result=PASS" logs/sim/sysinfo_test/result.log \
+	    && echo "[SOC-SYSINFO] PASS: 0x4000_0700 holds the generated identity, read only, no aliases (log: logs/sim/sysinfo_test/)" \
+	    || { echo "[SOC-SYSINFO] FAIL (log: logs/sim/sysinfo_test/)"; exit 1; }
+
 soc-strm:
 	# Rebuild the model, so that RTL changes are picked up.
 	rm -rf obj_dir build
@@ -984,6 +1004,7 @@ help:
 	@printf '%s\n' '  make ai-arb              AI SRAM arbiter block test (owner changes between transactions)'
 	@printf '%s\n' '  make soc-ai-strm         Inference and UART_1 stream DMA at the same time'
 	@printf '%s\n' '  make soc-perf            Same inference on the accelerator and in software; writes verif/perf_summary.txt'
+	@printf '%s\n' '  make soc-sysinfo         BLOGIC_SYSINFO option: identity block at 0x4000_0700 (make sysinfo regenerates it)'
 	@printf '%s\n' '  make ai-uart-load        A feature vector sent over UART_0 is loaded and classified'
 	@printf '%s\n' '  make ai-acc              Regenerate the 40-sample accuracy check and report   (needs TensorFlow)'
 	@printf '%s\n' '  make ai-batch1000        The same check with 1000 samples   (needs TensorFlow, about 4 minutes)'

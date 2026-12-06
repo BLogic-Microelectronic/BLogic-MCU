@@ -1,0 +1,5 @@
+{
+  "_comment": "Identity shown by the SYSINFO block (periph_decoder slot 0x7, built only with +define+BLOGIC_SYSINFO). Edit here, then run 'make sysinfo'.",
+  "name": "BLogic MCU",
+  "version": [1, 1]
+}
