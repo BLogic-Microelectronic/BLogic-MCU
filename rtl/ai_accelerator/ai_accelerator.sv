@@ -358,6 +358,12 @@ module ai_accelerator #(
         ST_WRITE_WAIT,
         ST_DONE
     } state_t;
+`ifdef SAFE_FSM
+    // SAFE_FSM: sentez araci bu FSM'i yeniden kodlamasin (one-hot'a cevirmesin).
+    // Yeniden kodlamada RTL'deki default dali kaybolur; gecersiz bir duruma dusen
+    // FSM reset gelene kadar kilitli kalir. Ayrinti: docs/SAFE_FSM.md
+    (* fsm_encoding = "none" *)
+`endif
     state_t state;
 
     // Sayaclar
@@ -420,6 +426,12 @@ module ai_accelerator #(
     typedef enum logic [2:0] {
         MEM_IDLE, MEM_RA, MEM_RD, MEM_WA, MEM_WR_RESP
     } mem_state_t;
+`ifdef SAFE_FSM
+    // SAFE_FSM: sentez araci bu FSM'i yeniden kodlamasin (one-hot'a cevirmesin).
+    // Yeniden kodlamada RTL'deki default dali kaybolur; gecersiz bir duruma dusen
+    // FSM reset gelene kadar kilitli kalir. Ayrinti: docs/SAFE_FSM.md
+    (* fsm_encoding = "none" *)
+`endif
     mem_state_t mem_state;
 
     logic [31:0] mem_addr;        // byte adres

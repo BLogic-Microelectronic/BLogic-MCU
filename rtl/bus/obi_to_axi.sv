@@ -36,6 +36,12 @@ module obi_to_axi #(
         WAIT_B,      // yazma yaniti bekle
         WAIT_R       // okuma verisi bekle
     } state_t;
+`ifdef SAFE_FSM
+    // SAFE_FSM: sentez araci bu FSM'i yeniden kodlamasin (one-hot'a cevirmesin).
+    // Yeniden kodlamada RTL'deki default dali kaybolur; gecersiz bir duruma dusen
+    // FSM reset gelene kadar kilitli kalir. Ayrinti: docs/SAFE_FSM.md
+    (* fsm_encoding = "none" *)
+`endif
     state_t state_q, state_d;
 
     // grant aninda yakalanan adres/veri/kontrol; CPU sonra portu degistirse de bozulmaz

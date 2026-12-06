@@ -28,7 +28,7 @@ ARCH_EXT ?= I M C
 # Ayri TB'leri coverage kosumuna dahil etmek icin: TBCOV=--coverage-line
 TBCOV ?=
 
-.PHONY: i2c-master ai-arb soc-ai-strm demo-harness-sim demo-harness-dataset demo-harness-sim-dataset compile verilate sim regression boot ai soc-ai arch-test uvm test-all spike clean logs-clean help coverage lint asic-elab bootrom coverage-tb flash-image qspi-modes i2c-sys uart-baud uart-stp uart-stream ai-acc soc-perf soc-ai-irq soc-timer soc-strm ai-uart-load ai-uart-load-field uart-rx-bisect qspi-err boot-real asic-sram-sim asic-top-sim jtag-gates jtag-sim jtag-openocd-build jtag-openocd jtag-gdb jtag-board lint-fpga jtag-equiv jtag-bridge-sim jtag-cov questa-pack test-full
+.PHONY: fsm-safety i2c-master ai-arb soc-ai-strm demo-harness-sim demo-harness-dataset demo-harness-sim-dataset compile verilate sim regression boot ai soc-ai arch-test uvm test-all spike clean logs-clean help coverage lint asic-elab bootrom coverage-tb flash-image qspi-modes i2c-sys uart-baud uart-stp uart-stream ai-acc soc-perf soc-ai-irq soc-timer soc-strm ai-uart-load ai-uart-load-field uart-rx-bisect qspi-err boot-real asic-sram-sim asic-top-sim jtag-gates jtag-sim jtag-openocd-build jtag-openocd jtag-gdb jtag-board lint-fpga jtag-equiv jtag-bridge-sim jtag-cov questa-pack test-full
 
 compile:
 	$(MAKE) -f Makefile.verilator sw FW_SRC=$(FW_SRC)
@@ -547,6 +547,12 @@ lint:
 	    echo "[LINT] FAIL: lint errors found (log: logs/lint/asic_lint.log)"; exit 1; \
 	 else echo "[LINT] PASS: asic_top, delivered configuration, no lint errors (log: logs/lint/asic_lint.log)"; fi
 
+# SAFE_FSM kaniti: Yosys'un FSM'leri one-hot'a yeniden kodlamasi RTL'deki default
+# dalini siler; netlist'e gecersiz durum zorlanip SAFE_FSM'li ve SAFE_FSM'siz
+# davranis karsilastirilir (yosys + iverilog gerekir). Ayrinti: docs/SAFE_FSM.md
+fsm-safety:
+	@bash scripts/fsm_safety_check.sh
+
 # sv2v -> yosys elaborasyon kapisi: sentez oncesi erken uyari
 asic-elab:
 	@bash scripts/asic_elab.sh
@@ -989,6 +995,7 @@ help:
 	@printf '%s\n' ''
 	@printf '%s\n' 'ASIC'
 	@printf '%s\n' '  make lint                Lint of the ASIC top level in the delivered configuration'
+	@printf '%s\n' '  make fsm-safety          SAFE_FSM: illegal-state injection into Yosys netlists with and without the option   (needs yosys, iverilog)'
 	@printf '%s\n' '  make lint-fpga           Lint of the FPGA top level'
 	@printf '%s\n' '  make asic-sram-sim       Boot from flash with the delivered OpenRAM SRAM macro models'
 	@printf '%s\n' '  make asic-top-sim        ASIC top level with all 27 SRAM macro models: boot and one inference'
