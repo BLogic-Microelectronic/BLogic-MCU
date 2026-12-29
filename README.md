@@ -197,7 +197,7 @@ in [LICENSING.md](LICENSING.md).
 <img width="1024" height="1024" alt="yilbasi_blogic" src="https://github.com/user-attachments/assets/b375eaa2-c0e5-422b-b159-ad4935d99c82" />
 <br>
 <br>
-# HAPPY NEW YEAR - 2027
+#HAPPY NEW YEAR - 2027
 <br>
 <br>
-## BLogic Microelectronic
+##BLogic Microelectronic
